@@ -207,7 +207,7 @@ class SnapEngine {
           }
         }
       }
-      if (t2 != null && s.vertex) {
+      if (t2 != null && mk != null && s.vertex) {
         t = t + t2;
         mark = mk;
         kind = SnapKind.vertex;
