@@ -1,0 +1,348 @@
+// الأوراق السفلية: القائمة، الأدوات الإضافية، الطبقات، الخصائص، إعدادات الصفحة واللوحة.
+import 'package:flutter/material.dart';
+import '../core/geom.dart';
+import '../core/model.dart';
+import '../core/project.dart';
+import '../render/palette.dart';
+import 'app_state.dart';
+import 'dialogs.dart';
+
+Future<T?> _sheet<T>(BuildContext c, WidgetBuilder b, {bool full = false}) =>
+    showModalBottomSheet<T>(context: c, isScrollControlled: true, showDragHandle: true, useSafeArea: true, builder: b);
+
+Widget _item(BuildContext c, IconData ic, String t, VoidCallback f, {String? sub}) => ListTile(
+      leading: Icon(ic),
+      title: Text(t),
+      subtitle: sub == null ? null : Text(sub),
+      onTap: () {
+        Navigator.pop(c);
+        f();
+      },
+    );
+
+// ------------------------------------------------------------------ القائمة الرئيسية
+void showMainMenu(BuildContext context, AppState a) {
+  _sheet(
+      context,
+      (c) => ListView(shrinkWrap: true, children: [
+            _item(c, Icons.note_add_outlined, 'مشروع جديد', () async {
+              if (await confirm(context, 'مشروع جديد', 'سيتم إغلاق المشروع الحالي. هل حفظته؟', ok: 'متابعة')) a.newProject();
+            }),
+            _item(c, Icons.folder_open, 'فتح ملف .lmap', a.openFile),
+            _item(c, Icons.save_alt, 'حفظ المشروع في الهاتف', a.saveProject),
+            const Divider(),
+            _item(c, Icons.picture_as_pdf_outlined, 'تصدير PDF', () => a.export('pdf'), sub: 'يُحفظ مباشرة في الهاتف'),
+            _item(c, Icons.image_outlined, 'تصدير صورة PNG', () => a.export('png')),
+            _item(c, Icons.architecture, 'تصدير DXF (AutoCAD)', () => a.export('dxf')),
+            _item(c, Icons.table_chart_outlined, 'جدول القطع CSV', () => a.export('csv')),
+            const Divider(),
+            _item(c, Icons.description_outlined, 'إعدادات الصفحة والمخطط', () => showPageSettings(context, a)),
+            _item(c, Icons.palette_outlined, 'الألوان', () => showPalette(context, a)),
+            SwitchListTile(secondary: const Icon(Icons.dark_mode_outlined), title: const Text('الوضع الداكن'), value: a.dark, onChanged: (_) {
+              a.toggleDark();
+              Navigator.pop(c);
+            }),
+          ]));
+}
+
+// ------------------------------------------------------------------ أدوات إضافية
+void showMoreTools(BuildContext context, AppState a) {
+  _sheet(
+      context,
+      (c) => ListView(shrinkWrap: true, children: [
+            _item(c, Icons.grid_view, 'مولّد قطع (شبكة)', a.gridDlg),
+            _item(c, Icons.pin_outlined, 'ترقيم القطع تلقائياً', a.renumber),
+            _item(c, Icons.add_photo_alternate_outlined, 'إضافة صورة مرجعية', a.addImageFromPicker),
+            _item(c, Icons.open_with, 'تحرير الصورة المرجعية', a.imgEditExisting),
+            _item(c, Icons.square_foot, 'معايرة الصورة (مسافتان معروفتان)', () => a.setTool('calibrate')),
+            _item(c, Icons.select_all, 'تحديد الكل', a.selectAll),
+            _item(c, Icons.lock_open, 'فتح كل الطبقات والأقفال', a.unlockAll),
+            _item(c, Icons.open_with, 'إظهار/إخفاء أسهم الإزاحة', a.togglePad),
+            SwitchListTile(secondary: const Icon(Icons.checklist), title: const Text('تحديد متعدد'), value: a.multi, onChanged: (v) {
+              a.multi = v;
+              a.refresh();
+              Navigator.pop(c);
+            }),
+          ]));
+}
+
+// ------------------------------------------------------------------ الطبقات
+void showLayers(BuildContext context, AppState a) {
+  _sheet(
+      context,
+      (c) => ListenableBuilder(
+            listenable: a,
+            builder: (c, _) => ListView(shrinkWrap: true, children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Row(children: [
+                  Expanded(child: Text('الطبقات', style: Theme.of(c).textTheme.titleMedium)),
+                  FilledButton.tonalIcon(onPressed: a.unlockAll, icon: const Icon(Icons.lock_open, size: 18), label: const Text('فتح الكل')),
+                ]),
+              ),
+              for (final l in a.pr.layers)
+                ListTile(
+                  leading: Container(width: 14, height: 14, decoration: BoxDecoration(color: Color(l.color), shape: BoxShape.circle)),
+                  title: Text(l.ar),
+                  subtitle: Text('${a.pr.objs.where((o) => o.layer == l.name).length} عنصر'),
+                  trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                    IconButton(icon: Icon(l.visible ? Icons.visibility : Icons.visibility_off), onPressed: () => a.toggleLayer(l, visible: !l.visible)),
+                    IconButton(icon: Icon(l.locked ? Icons.lock : Icons.lock_open, color: l.locked ? Theme.of(c).colorScheme.error : null), onPressed: () => a.toggleLayer(l, locked: !l.locked)),
+                  ]),
+                ),
+              const SizedBox(height: 12),
+            ]),
+          ));
+}
+
+// ------------------------------------------------------------------ الخصائص
+void showProps(BuildContext context, AppState a) {
+  final objs = a.selObjs;
+  if (objs.isEmpty) return;
+  if (objs.length == 1 && objs.first is Plot) {
+    _plotProps(context, a, objs.first as Plot);
+  } else if (objs.length == 1 && objs.first is Road) {
+    _roadProps(context, a, objs.first as Road);
+  } else if (objs.length == 1 && objs.first is TextObj) {
+    _textProps(context, a, objs.first as TextObj);
+  } else {
+    _multiProps(context, a);
+  }
+}
+
+void _multiProps(BuildContext context, AppState a) {
+  _sheet(
+      context,
+      (c) => ListView(shrinkWrap: true, children: [
+            ListTile(title: Text('${a.sel.length} عناصر محددة')),
+            _item(c, Icons.format_color_fill, 'لون التعبئة', () async {
+              final col = await pickColor(context);
+              if (col == null) return;
+              a.edit(() {
+                for (final o in a.selObjs.whereType<Plot>()) {
+                  o.fill = col == -1 ? null : col;
+                }
+              });
+            }),
+            _item(c, Icons.border_color, 'لون الحدود', () async {
+              final col = await pickColor(context);
+              if (col == null) return;
+              a.edit(() {
+                for (final o in a.selObjs.whereType<Plot>()) {
+                  o.border = col == -1 ? null : col;
+                }
+              });
+            }),
+            _item(c, Icons.refresh, 'إعادة الأرقام المعروضة للقيم الفعلية', () => a.edit(() {
+                  for (final o in a.selObjs.whereType<Plot>()) {
+                    o.clearLabels();
+                  }
+                })),
+          ]));
+}
+
+void _plotProps(BuildContext context, AppState a, Plot p) {
+  final no = TextEditingController(text: p.no);
+  final area = TextEditingController(text: p.areaText.replaceAll('م²', ''));
+  final n = p.pts.length;
+  final isRect = n == 4;
+  final edges = <TextEditingController>[for (int i = 0; i < n; i++) TextEditingController(text: p.edgeText(i).replaceAll('م', ''))];
+  Widget f(String label, TextEditingController t, {bool num = false}) => Padding(
+        padding: const EdgeInsets.only(bottom: 10),
+        child: TextField(controller: t, keyboardType: num ? const TextInputType.numberWithOptions(decimal: true) : TextInputType.text, decoration: InputDecoration(labelText: label, border: const OutlineInputBorder(), isDense: true)),
+      );
+  _sheet(
+      context,
+      (c) => Padding(
+            padding: EdgeInsets.fromLTRB(16, 0, 16, MediaQuery.of(c).viewInsets.bottom + 16),
+            child: SingleChildScrollView(
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('خصائص القطعة', style: Theme.of(c).textTheme.titleMedium),
+                const SizedBox(height: 4),
+                Text('الأرقام المعروضة فقط — لا تغيّر الأبعاد الحقيقية. الأبعاد الفعلية: ${fmtNum(p.area)} م²', style: Theme.of(c).textTheme.bodySmall),
+                const SizedBox(height: 12),
+                f('رقم القطعة', no),
+                f('المساحة المعروضة (م²)', area, num: true),
+                if (isRect) ...[
+                  f('العرض المعروض (م)', edges[0], num: true),
+                  f('الطول المعروض (م)', edges[1], num: true),
+                ] else
+                  for (int i = 0; i < n; i++) f('الضلع ${i + 1} (م)', edges[i], num: true),
+                Row(children: [
+                  Expanded(
+                      child: OutlinedButton.icon(
+                          onPressed: () async {
+                            final col = await pickColor(context, current: p.fill);
+                            if (col != null) a.edit(() => p.fill = col == -1 ? null : col);
+                          },
+                          icon: const Icon(Icons.format_color_fill),
+                          label: const Text('التعبئة'))),
+                  const SizedBox(width: 8),
+                  Expanded(
+                      child: OutlinedButton.icon(
+                          onPressed: () async {
+                            final col = await pickColor(context, current: p.border);
+                            if (col != null) a.edit(() => p.border = col == -1 ? null : col);
+                          },
+                          icon: const Icon(Icons.border_color),
+                          label: const Text('الحدود'))),
+                ]),
+                const SizedBox(height: 12),
+                Row(children: [
+                  TextButton(
+                      onPressed: () {
+                        a.resetLabels(p);
+                        Navigator.pop(c);
+                      },
+                      child: const Text('إعادة للقيم الفعلية')),
+                  const Spacer(),
+                  FilledButton(
+                    onPressed: () {
+                      a.edit(() {
+                        p.freezeLabels();
+                        p.no = no.text.trim();
+                        String clean(String s) => s.trim();
+                        final ar = clean(area.text);
+                        if (ar.isNotEmpty) p.lab['a'] = '${ar.replaceAll('م²', '')}م²';
+                        if (isRect) {
+                          final w = clean(edges[0].text), h = clean(edges[1].text);
+                          if (w.isNotEmpty) {
+                            p.lab['e0'] = '${w}م';
+                            p.lab['e2'] = '${w}م';
+                          }
+                          if (h.isNotEmpty) {
+                            p.lab['e1'] = '${h}م';
+                            p.lab['e3'] = '${h}م';
+                          }
+                        } else {
+                          for (int i = 0; i < n; i++) {
+                            final s = clean(edges[i].text);
+                            if (s.isNotEmpty) p.lab['e$i'] = '${s}م';
+                          }
+                        }
+                      });
+                      Navigator.pop(c);
+                    },
+                    child: const Text('حفظ'),
+                  ),
+                ]),
+              ]),
+            ),
+          ));
+}
+
+void _roadProps(BuildContext context, AppState a, Road r) {
+  askForm(context, 'خصائص الشارع', [
+    Fld.num('w', 'العرض (م)', r.w),
+    Fld.text('n', 'الاسم', r.name),
+    Fld.check('sn', 'إظهار الاسم', r.showName),
+    Fld.check('d', 'خط وسطي منقط', r.dots),
+  ]).then((v) {
+    if (v == null) return;
+    a.edit(() {
+      r.w = (v['w'] as double) > 0 ? v['w'] as double : r.w;
+      r.name = v['n'] as String;
+      r.showName = v['sn'] == true;
+      r.dots = v['d'] == true;
+    });
+  });
+}
+
+void _textProps(BuildContext context, AppState a, TextObj t) {
+  askForm(context, 'خصائص النص', [Fld.text('s', 'النص', t.s), Fld.num('fs', 'الحجم (م)', t.fs), Fld.num('rot', 'الدوران (°)', t.rot), Fld.check('b', 'عريض', t.bold)]).then((v) {
+    if (v == null) return;
+    a.edit(() {
+      t.s = v['s'] as String;
+      t.fs = (v['fs'] as double) > 0 ? v['fs'] as double : t.fs;
+      t.rot = mod360(v['rot'] as double);
+      t.bold = v['b'] == true;
+    });
+  });
+}
+
+// ------------------------------------------------------------------ الصفحة
+void showPageSettings(BuildContext context, AppState a) {
+  _sheet(
+      context,
+      (c) => ListenableBuilder(
+            listenable: a,
+            builder: (c, _) {
+              final pg = a.pr.page;
+              return ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(16, 0, 16, 24), children: [
+                Text('إعدادات المخطط', style: Theme.of(c).textTheme.titleMedium),
+                const SizedBox(height: 12),
+                TextFormField(
+                  initialValue: a.pr.name,
+                  decoration: const InputDecoration(labelText: 'اسم المخطط', border: OutlineInputBorder(), isDense: true),
+                  onChanged: (v) => a.setOpt(() => a.pr.name = v),
+                ),
+                const SizedBox(height: 12),
+                Row(children: [
+                  Expanded(
+                    child: DropdownButtonFormField<String>(
+                      initialValue: pg.size,
+                      decoration: const InputDecoration(labelText: 'حجم الورقة', border: OutlineInputBorder(), isDense: true),
+                      items: [for (final k in kSizes.keys) DropdownMenuItem(value: k, child: Text(k))],
+                      onChanged: (v) => a.setPage((p) => p.size = v!),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: DropdownButtonFormField<double>(
+                      initialValue: [200.0, 250.0, 500.0, 1000.0, 1500.0, 2000.0, 2500.0, 5000.0].contains(pg.scale) ? pg.scale : 1000.0,
+                      decoration: const InputDecoration(labelText: 'مقياس الرسم 1:', border: OutlineInputBorder(), isDense: true),
+                      items: [for (final k in [200.0, 250.0, 500.0, 1000.0, 1500.0, 2000.0, 2500.0, 5000.0]) DropdownMenuItem(value: k, child: Text('${k.round()}'))],
+                      onChanged: (v) => a.setPage((p) => p.scale = v!),
+                    ),
+                  ),
+                ]),
+                SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('أفقي'), value: pg.landscape, onChanged: (v) => a.setPage((p) => p.landscape = v)),
+                SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('إطار الورقة'), value: pg.frame, onChanged: (v) => a.setPage((p) => p.frame = v)),
+                SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('جدول العنوان'), value: pg.titleBlock, onChanged: (v) => a.setPage((p) => p.titleBlock = v)),
+                SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('سهم الشمال'), value: pg.north, onChanged: (v) => a.setPage((p) => p.north = v)),
+                SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('مقياس رسم'), value: pg.bar, onChanged: (v) => a.setPage((p) => p.bar = v)),
+                const Divider(),
+                SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('أسماء الشوارع'), value: a.pr.streetNames, onChanged: (v) => a.setOpt(() => a.pr.streetNames = v)),
+                SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('التصاق الرصيف بالشارع'), value: a.pr.stickRoad, onChanged: (v) => a.setOpt(() => a.pr.stickRoad = v)),
+                SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('أبيض وأسود للطباعة'), value: a.pr.printBW, onChanged: (v) => a.setOpt(() => a.pr.printBW = v)),
+                SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('التقاط الشبكة'), value: a.snap.grid, onChanged: (v) => a.setOpt(() => a.snap.grid = v)),
+                SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('التقاط الكائنات'), value: a.snap.objects, onChanged: (v) => a.setOpt(() => a.snap.objects = v)),
+                SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('تعامد'), value: a.snap.ortho, onChanged: (v) => a.setOpt(() => a.snap.ortho = v)),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(onPressed: a.fitPaper, icon: const Icon(Icons.crop_landscape), label: const Text('عرض الورقة كاملة')),
+              ]);
+            },
+          ));
+}
+
+// ------------------------------------------------------------------ الألوان
+void showPalette(BuildContext context, AppState a) {
+  _sheet(
+      context,
+      (c) => ListenableBuilder(
+            listenable: a,
+            builder: (c, _) {
+              final base = a.pr.printBW ? Pal.bw : Pal.light;
+              Color cur(String k) {
+                final p = base.withOverrides(a.pr.pal);
+                return {'plotF': p.plotF, 'plotB': p.plotB, 'stF': p.stF, 'stB': p.stB, 'swF': p.swF, 'swB': p.swB, 'text': p.text}[k]!;
+              }
+
+              return ListView(shrinkWrap: true, children: [
+                Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Text('الألوان', style: Theme.of(c).textTheme.titleMedium)),
+                for (final e in palKeys.entries)
+                  ListTile(
+                    leading: Container(width: 28, height: 28, decoration: BoxDecoration(color: cur(e.key), borderRadius: BorderRadius.circular(8), border: Border.all(color: Colors.black26))),
+                    title: Text(e.value),
+                    trailing: a.pr.pal.containsKey(e.key) ? const Icon(Icons.edit, size: 18) : null,
+                    onTap: () async {
+                      final v = await pickColor(context, current: cur(e.key).toARGB32());
+                      if (v == null) return;
+                      a.setPal(e.key, v == -1 ? null : v);
+                    },
+                  ),
+                const SizedBox(height: 12),
+              ]);
+            },
+          ));
+}
