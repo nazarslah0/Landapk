@@ -379,13 +379,13 @@ void _dim(Canvas c, Dim d, Vp v, Pal pal) {
   c.drawLine(v.w2s(l[0]), v.w2s(l[1]), paint);
   final u = (d.b - d.a).unit;
   for (final e in [[l[0], u], [l[1], -u]]) {
-    final p0 = v.w2s(e[0] as P);
-    final dir = e[1] as P;
+    final p0 = v.w2s(e[0]);
+    final dir = e[1];
     final dv = Offset(dir.x, dir.y), pv = Offset(-dir.y, dir.x);
     c.drawLine(p0, p0 + dv * 8 + pv * 3, paint);
     c.drawLine(p0, p0 + dv * 8 - pv * 3, paint);
   }
-  drawText(c, '${fmtNum(d.length)}', v.w2s(mid(l[0], l[1])) - Offset(0, 8), 10, pal.dim, rad: readableAngle(d.b - d.a));
+  drawText(c, fmtNum(d.length), v.w2s(mid(l[0], l[1])) - Offset(0, 8), 10, pal.dim, rad: readableAngle(d.b - d.a));
 }
 
 /// إطار الورقة وشكلها.
