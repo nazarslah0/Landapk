@@ -10,6 +10,7 @@ import '../core/model.dart';
 import '../core/project.dart';
 import '../core/snap.dart';
 import '../core/snap_engine.dart';
+import '../core/stats.dart';
 import '../render/export.dart';
 import '../render/palette.dart';
 import '../render/scene.dart';
@@ -187,6 +188,7 @@ class AppState extends ChangeNotifier {
 
   // ---------------------------------------------------------------- أدوات
   void setTool(String t) {
+    if (t == tool && t != 'select') t = 'select'; // الضغط على الأداة النشطة يعيد للتحديد
     tool = t;
     draft = [];
     cursor = null;
@@ -219,7 +221,9 @@ class AppState extends ChangeNotifier {
   Future<void> onTap(ui.Offset s) async {
     if (imgEdit != null) return;
     switch (tool) {
-      case 'select': {
+      case 'select':
+      case 'box': {
+        if (_hitScaleHandle(s)) break;
         _tapSelect(vp.s2w(s));
         break;
       }
@@ -396,7 +400,16 @@ class AppState extends ChangeNotifier {
   /// هل الضغط على عنصر محدد يمكن سحبه؟ يعيد نوع السحب.
   String dragKind(ui.Offset s) {
     if (imgEdit != null) return 'img';
-    if (tool != 'select' || sel.isEmpty) return 'pan';
+    if ((tool != 'select' && tool != 'box') || sel.isEmpty) return 'pan';
+    final sh = scaleHandles(pr, sel, vp);
+    if (sh != null) {
+      for (int i = 0; i < 4; i++) {
+        if ((sh.handles[i] - s).distance < 20) {
+          _scaleCorner = i;
+          return 'scale';
+        }
+      }
+    }
     final w = vp.s2w(s);
     if (sel.length == 1) {
       final o = pr.byId(sel.first);
@@ -425,6 +438,18 @@ class AppState extends ChangeNotifier {
   SnapResult? _lastSnap;
   bool _snappedEnd = false;
 
+  int _scaleCorner = 0;
+  P? _scaleAnchor;
+  double _scaleStart = 1;
+  Map<Block, double> _blk0 = {};
+
+  bool _hitScaleHandle(ui.Offset s) {
+    if (sel.isEmpty) return false;
+    final sh = scaleHandles(pr, sel, vp);
+    if (sh == null) return false;
+    return sh.handles.any((h) => (h - s).distance < 20);
+  }
+
   void dragBegin(String kind, ui.Offset s) {
     _dragLast = vp.s2w(s);
     _startW = _dragLast;
@@ -437,6 +462,21 @@ class AppState extends ChangeNotifier {
       _orig = {for (final id in ids) id: pr.byId(id)!.clone()};
       _f0 = SnapEngine.featuresOf(pr, ids);
       _eng = SnapEngine.build(pr, snapS, vp.k, ids);
+    } else if (kind == 'scale') {
+      final sh = scaleHandles(pr, sel, vp);
+      if (sh != null) {
+        final ids = sel.where((id) {
+          final o = pr.byId(id);
+          return o != null && o is! ImageObj && pr.free(o);
+        }).toSet();
+        _orig = {for (final id in ids) id: pr.byId(id)!.clone()};
+        _scaleAnchor = sh.corners[(_scaleCorner + 2) % 4];
+        _scaleStart = m.max(sh.corners[_scaleCorner].distTo(_scaleAnchor!), 1e-6);
+        _blk0 = {
+          for (final b in pr.blocks)
+            if (b.ids.isNotEmpty && b.ids.every(ids.contains)) b: b.w
+        };
+      }
     } else if (kind == 'vertex' && vertPlot != null) {
       _eng = SnapEngine.build(pr, snapS, vp.k, {vertPlot!});
     }
@@ -479,6 +519,21 @@ class AppState extends ChangeNotifier {
       snapK = r.kind;
       _snappedEnd = r.kind != SnapKind.none && r.kind != SnapKind.grid;
       notifyListeners();
+    } else if (kind == 'scale' && _scaleAnchor != null && _orig.isNotEmpty) {
+      if (!_dragMoved) {
+        pr.pushUndo();
+        _dragMoved = true;
+      }
+      final k = (w.distTo(_scaleAnchor!) / _scaleStart).clamp(.05, 60.0).toDouble();
+      for (final e in _orig.entries) {
+        final c = e.value.clone();
+        if (c is Plot) c.clearLabels();
+        c.apply(Xf.scale(k, _scaleAnchor!));
+        _setObj(c);
+      }
+      _blk0.forEach((b, w0) => b.w = rd(w0 * k));
+      toast = '×${fmtNum(k, 2)}';
+      notifyListeners();
     } else if (kind == 'vertex' && vertPlot != null && _eng != null) {
       final p = pr.byId(vertPlot!);
       if (p is Plot) {
@@ -511,6 +566,13 @@ class AppState extends ChangeNotifier {
       }
       _warnOverlap(ids);
       changed();
+    } else if (kind == 'scale' && _dragMoved) {
+      for (final o in pr.objsOf(sel)) {
+        _roundObj(o);
+      }
+      toast = null;
+      _warnOverlap(sel.toSet());
+      changed();
     } else if (kind == 'vertex' && _dragMoved) {
       changed();
     } else if (kind == 'img' && _dragMoved) {
@@ -524,6 +586,8 @@ class AppState extends ChangeNotifier {
     _eng = null;
     _f0 = null;
     _orig = {};
+    _scaleAnchor = null;
+    _blk0 = {};
     notifyListeners();
   }
 
@@ -604,6 +668,112 @@ class AppState extends ChangeNotifier {
     if (sel.isEmpty) return;
     edit(() => pr.rotate90(sel, ccw: ccw));
   }
+
+  // ---------------------------------------------------------------- إضافة قطعة بالأبعاد
+  double lastPlotW = 15, lastPlotL = 20;
+
+  Future<void> addPlotDlg() async {
+    Plot? base;
+    if (sel.length == 1) {
+      final o = pr.byId(sel.first);
+      if (o is Plot) base = o;
+    }
+    final v = await ask?.call('إضافة قطعة', [
+      Fld.text('no', 'رقم القطعة (يظهر داخل الدائرة)', pr.nextNo()),
+      Fld.num('l', 'الطول (م)', lastPlotL),
+      Fld.num('w', 'العرض (م)', lastPlotW),
+      const Fld.num('n', 'عدد القطع المتتالية', 1),
+      Fld.choice('pos', 'مكان الإضافة', base != null ? 'right' : 'center', {
+        'center': 'وسط الشاشة',
+        if (base != null) ...{
+          'right': 'يمين القطعة المحددة',
+          'left': 'يسار القطعة المحددة',
+          'below': 'أسفل القطعة المحددة',
+          'above': 'أعلى القطعة المحددة',
+        },
+      }),
+    ]);
+    if (v == null) return;
+    final w = v['w'] as double, l = v['l'] as double;
+    if (w <= 0 || l <= 0) {
+      say('الطول والعرض يجب أن يكونا أكبر من صفر');
+      return;
+    }
+    final cnt = (v['n'] as double).round().clamp(1, 200).toInt();
+    lastPlotW = w;
+    lastPlotL = l;
+    final noTxt = (v['no'] as String).trim();
+    final n0 = int.tryParse(noTxt);
+    final pos = v['pos'] as String;
+    P o0;
+    double sx = w, sy = 0;
+    if (base != null && pos != 'center') {
+      final b = base.bounds;
+      switch (pos) {
+        case 'left':
+          o0 = P(b.x0 - w, b.y0);
+          sx = -w;
+          break;
+        case 'below':
+          o0 = P(b.x0, b.y1);
+          sx = 0;
+          sy = l;
+          break;
+        case 'above':
+          o0 = P(b.x0, b.y0 - l);
+          sx = 0;
+          sy = -l;
+          break;
+        default:
+          o0 = P(b.x1, b.y0);
+      }
+    } else {
+      final c = vp.s2w(ui.Offset(canvas.width / 2, canvas.height / 2));
+      o0 = P((c.x - w * cnt / 2).roundToDouble(), (c.y - l / 2).roundToDouble());
+    }
+    final ids = <int>{};
+    edit(() {
+      for (int i = 0; i < cnt; i++) {
+        final String? no = noTxt.isEmpty ? null : (n0 != null ? '${n0 + i}' : (i == 0 ? noTxt : null));
+        final p = pr.addPlotSized(P(rd(o0.x + sx * i), rd(o0.y + sy * i)), w, l, no: no);
+        ids.add(p.id);
+      }
+      sel = ids;
+    });
+    _warnOverlap(ids);
+  }
+
+  Future<void> alignDlg() async {
+    if (sel.length < 2) {
+      say('حدد عنصرين على الأقل');
+      return;
+    }
+    final v = await ask?.call('محاذاة وتوزيع', [
+      const Fld.choice('m', 'الإجراء', 'left', {
+        'left': 'محاذاة إلى اليسار',
+        'right': 'محاذاة إلى اليمين',
+        'top': 'محاذاة إلى الأعلى',
+        'bottom': 'محاذاة إلى الأسفل',
+        'vcenter': 'توسيط على محور رأسي',
+        'hcenter': 'توسيط على محور أفقي',
+        'dh': 'توزيع متساوٍ أفقياً (3 فأكثر)',
+        'dv': 'توزيع متساوٍ رأسياً (3 فأكثر)',
+      }),
+    ]);
+    if (v == null) return;
+    final mode = v['m'] as String;
+    edit(() {
+      if (mode == 'dh') {
+        pr.distributeObjs(sel, horizontal: true);
+      } else if (mode == 'dv') {
+        pr.distributeObjs(sel, horizontal: false);
+      } else {
+        pr.alignObjs(sel, mode);
+      }
+    });
+  }
+
+  PlotStats get stats => plotStats(pr);
 
   Future<void> rotateCustom() async {
     if (sel.isEmpty) return;
@@ -761,13 +931,14 @@ class AppState extends ChangeNotifier {
       const Fld.num('w', 'عرض القطعة (م)', 10),
       const Fld.num('h', 'طول القطعة (م)', 20),
       const Fld.num('rot', 'تدوير (درجة)', 0),
+      Fld.num('start', 'رقم أول قطعة', double.parse(pr.nextNo())),
     ]);
     if (v == null) return;
     final rows = (v['rows'] as double).round().clamp(1, 60), cols = (v['cols'] as double).round().clamp(1, 60);
     final c = vp.s2w(ui.Offset(canvas.width / 2, canvas.height / 2));
     final w = v['w'] as double, h = v['h'] as double;
     final o = P(rd((c.x - cols * w / 2).roundToDouble()), rd((c.y - rows * h / 2).roundToDouble()));
-    edit(() => sel = pr.addGrid(o, rows, cols, w, h, rotDeg: v['rot'] as double).map((e) => e.id).toSet());
+    edit(() => sel = pr.addGrid(o, rows, cols, w, h, rotDeg: v['rot'] as double, startNo: (v['start'] as double).round()).map((e) => e.id).toSet());
   }
 
   Future<void> autoDims() async {
@@ -1032,12 +1203,19 @@ class AppState extends ChangeNotifier {
     try {
       await imgs.ensure(pr);
       String? p;
+      String note = '';
       switch (kind) {
         case 'pdf':
-          p = await IoService.save('$safeName.pdf', await exportPdf(pr, exportPal, imgs));
+          p = await IoService.save('$safeName.pdf', await exportPdf(pr, exportPal, imgs, progress: say));
+          note = ' • ${lastExportDpi.round()} dpi';
           break;
         case 'png':
-          p = await IoService.save('$safeName.png', await exportPng(pr, exportPal, imgs, dpi: 200));
+          p = await IoService.save('$safeName.png', await exportPng(pr, exportPal, imgs));
+          note = ' • ${lastExportDpi.round()} dpi';
+          break;
+        case 'svg':
+          note = ' • متجهي بلا حدود للدقة';
+          p = await IoService.save('$safeName.svg', exportSvgBytes(pr, exportPal));
           break;
         case 'dxf':
           p = await IoService.save('$safeName.dxf', exportDxf(pr));
@@ -1046,7 +1224,7 @@ class AppState extends ChangeNotifier {
           p = await IoService.save('$safeName.csv', utf8Bytes(plotsCsv(pr)));
           break;
       }
-      say(p == null ? 'أُلغي الحفظ' : 'تم الحفظ في الهاتف');
+      say(p == null ? 'أُلغي الحفظ' : 'تم الحفظ في الهاتف$note');
     } catch (e) {
       say('فشل التصدير: $e');
     } finally {

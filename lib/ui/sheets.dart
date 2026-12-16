@@ -33,9 +33,11 @@ void showMainMenu(BuildContext context, AppState a) {
             const Divider(),
             _item(c, Icons.picture_as_pdf_outlined, 'تصدير PDF', () => a.export('pdf'), sub: 'يُحفظ مباشرة في الهاتف'),
             _item(c, Icons.image_outlined, 'تصدير صورة PNG', () => a.export('png')),
+            _item(c, Icons.polyline_outlined, 'تصدير SVG (متجهي — أعلى جودة)', () => a.export('svg'), sub: 'يُفتح في المتصفح وIllustrator وInkscape'),
             _item(c, Icons.architecture, 'تصدير DXF (AutoCAD)', () => a.export('dxf')),
             _item(c, Icons.table_chart_outlined, 'جدول القطع CSV', () => a.export('csv')),
             const Divider(),
+            _item(c, Icons.analytics_outlined, 'إحصائيات المخطط', () => showStats(context, a)),
             _item(c, Icons.description_outlined, 'إعدادات الصفحة والمخطط', () => showPageSettings(context, a)),
             _item(c, Icons.palette_outlined, 'الألوان', () => showPalette(context, a)),
             SwitchListTile(secondary: const Icon(Icons.dark_mode_outlined), title: const Text('الوضع الداكن'), value: a.dark, onChanged: (_) {
@@ -50,6 +52,7 @@ void showMoreTools(BuildContext context, AppState a) {
   _sheet(
       context,
       (c) => ListView(shrinkWrap: true, children: [
+            _item(c, Icons.crop_square, 'رسم قطعة بنقطتين', () => a.setTool('rect')),
             _item(c, Icons.grid_view, 'مولّد قطع (شبكة)', a.gridDlg),
             _item(c, Icons.pin_outlined, 'ترقيم القطع تلقائياً', a.renumber),
             _item(c, Icons.add_photo_alternate_outlined, 'إضافة صورة مرجعية', a.addImageFromPicker),
@@ -302,6 +305,8 @@ void showPageSettings(BuildContext context, AppState a) {
                 SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('سهم الشمال'), value: pg.north, onChanged: (v) => a.setPage((p) => p.north = v)),
                 SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('مقياس رسم'), value: pg.bar, onChanged: (v) => a.setPage((p) => p.bar = v)),
                 const Divider(),
+                SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('إظهار المساحة داخل القطع'), value: a.pr.showArea, onChanged: (v) => a.setOpt(() => a.pr.showArea = v)),
+                SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('إظهار أطوال الأضلاع'), value: a.pr.showEdges, onChanged: (v) => a.setOpt(() => a.pr.showEdges = v)),
                 SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('أسماء الشوارع'), value: a.pr.streetNames, onChanged: (v) => a.setOpt(() => a.pr.streetNames = v)),
                 SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('التصاق الرصيف بالشارع'), value: a.pr.stickRoad, onChanged: (v) => a.setOpt(() => a.pr.stickRoad = v)),
                 SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('أبيض وأسود للطباعة'), value: a.pr.printBW, onChanged: (v) => a.setOpt(() => a.pr.printBW = v)),
@@ -377,4 +382,36 @@ void showSnapSettings(BuildContext context, AppState a) {
               ]);
             },
           ));
+}
+
+
+// ------------------------------------------------------------------ الإحصائيات
+void showStats(BuildContext context, AppState a) {
+  final st = a.stats;
+  _sheet(
+      context,
+      (c) => ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(16, 0, 16, 24), children: [
+            Text('إحصائيات المخطط', style: Theme.of(c).textTheme.titleMedium),
+            const SizedBox(height: 8),
+            if (st.count == 0)
+              const Text('لا توجد قطع بعد.')
+            else ...[
+              ListTile(dense: true, title: const Text('عدد القطع'), trailing: Text('${st.count}')),
+              ListTile(dense: true, title: const Text('إجمالي المساحة'), trailing: Text('${fmtNum(st.total)} م²')),
+              ListTile(dense: true, title: const Text('متوسط المساحة'), trailing: Text('${fmtNum(st.avg)} م²')),
+              ListTile(dense: true, title: const Text('أصغر / أكبر قطعة'), trailing: Text('${fmtNum(st.minA)} / ${fmtNum(st.maxA)} م²')),
+              const Divider(),
+              Text('التوزيع حسب المساحة', style: Theme.of(c).textTheme.titleSmall),
+              for (final e in st.groups.entries) ListTile(dense: true, title: Text('${e.key} م²'), trailing: Text('${e.value} قطعة')),
+              if (st.duplicates.isNotEmpty) ...[
+                const Divider(),
+                ListTile(
+                  dense: true,
+                  leading: Icon(Icons.warning_amber, color: Theme.of(c).colorScheme.error),
+                  title: const Text('أرقام قطع مكررة'),
+                  subtitle: Text(st.duplicates.join('، ')),
+                ),
+              ],
+            ],
+          ]));
 }

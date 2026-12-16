@@ -128,7 +128,8 @@ class _EditorPageState extends State<EditorPage> {
     final pos = e.localPosition;
     if (!_moved && (pos - _start).distance > 9) {
       _moved = true;
-      if (a.tool == 'box' && a.imgEdit == null) {
+      final k0 = a.tool == 'box' && a.imgEdit == null ? a.dragKind(_start) : '';
+      if (a.tool == 'box' && a.imgEdit == null && k0 != 'move' && k0 != 'scale' && k0 != 'vertex') {
         _kind = 'box';
         a.boxStart(_start);
       } else {
@@ -285,15 +286,27 @@ class _EditorPageState extends State<EditorPage> {
       );
     }
 
+    Widget act(IconData ic, String label, VoidCallback f) => InkWell(
+          onTap: f,
+          child: Container(
+            width: 66,
+            padding: const EdgeInsets.symmetric(vertical: 6),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Icon(ic, size: 22, color: cs.primary),
+              const SizedBox(height: 2),
+              Text(label, style: TextStyle(fontSize: 10, color: cs.primary, fontWeight: FontWeight.bold)),
+            ]),
+          ),
+        );
+
     return Material(
       color: cs.surface,
       elevation: 6,
       child: SizedBox(
         height: 60,
         child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4), children: [
-          t('select', Icons.near_me_outlined),
+          act(Icons.add_box_outlined, 'قطعة', a.addPlotDlg),
           t('box', Icons.highlight_alt),
-          t('rect', Icons.crop_square),
           t('poly', Icons.pentagon_outlined),
           t('road', Icons.edit_road),
           t('line', Icons.timeline),
@@ -380,7 +393,8 @@ class _EditorPageState extends State<EditorPage> {
             b(Icons.content_copy, 'نسخ', a.duplicate),
             b(Icons.copy_all, 'نسخ متعدد', a.copyTo),
             b(Icons.threesixty, 'تدوير', a.rotateCustom),
-            b(Icons.zoom_out_map, 'تحجيم', a.scaleCustom),
+            if (a.sel.length >= 2) b(Icons.align_horizontal_left, 'محاذاة', a.alignDlg),
+            b(Icons.playlist_add_check, 'متعدد', () => a.setOpt(() => a.multi = !a.multi), c: a.multi ? cs.primary : null),
             b(Icons.flip, 'مرآة', a.mirrorH),
             b(Icons.straighten, 'أبعاد', a.autoDims),
             b(Icons.lock_outline, 'قفل', () => a.lockSel(true)),
