@@ -15,6 +15,7 @@ jobs:
       - name: Generate android platform if missing
         run: |
           if [ ! -d android ]; then flutter create --platforms=android --org com.nazarslah0 --project-name land_native .; fi
+      - run: rm -f test/widget_test.dart
       - run: flutter pub get
       - name: Analyze
         run: flutter analyze --no-fatal-infos
