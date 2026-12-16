@@ -1,0 +1,1002 @@
+// حالة التطبيق: المشروع والعرض والأدوات والتحديد وكل العمليات القابلة للتراجع.
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math' as m;
+import 'dart:ui' as ui;
+import 'package:flutter/foundation.dart';
+import '../core/geom.dart';
+import '../core/legacy.dart';
+import '../core/model.dart';
+import '../core/project.dart';
+import '../core/snap.dart';
+import '../render/export.dart';
+import '../render/palette.dart';
+import '../render/scene.dart';
+import 'dialogs.dart';
+import 'io_service.dart';
+
+typedef AskFn = Future<Map<String, dynamic>?> Function(String title, List<Fld> fields);
+enum ImgDrag { none, move, corner }
+
+const kToolNames = {
+  'select': 'تحديد',
+  'box': 'تحديد بإطار',
+  'rect': 'قطعة مستطيلة',
+  'poly': 'قطعة متعددة الأضلاع',
+  'road': 'شارع',
+  'line': 'خط',
+  'circle': 'دائرة',
+  'dim': 'بُعد',
+  'text': 'نص',
+  'measure': 'قياس',
+  'calibrate': 'معايرة الصورة',
+  'side': 'شارع على جهة',
+  'corner': 'تعديل زاوية',
+};
+
+class AppState extends ChangeNotifier {
+  Project pr = Project();
+  Vp vp = Vp(3, 0, 0);
+  ui.Size canvas = ui.Size.zero;
+  final ImgStore imgs = ImgStore();
+  Set<int> sel = {};
+  String tool = 'select';
+  List<P> draft = [];
+  P? cursor;
+  P? snapMark;
+  String snapKind = 'none';
+  bool dark = false;
+  bool multi = false;
+  final SnapOpts snap = SnapOpts();
+  String? toast;
+  int? imgEdit;
+  AskFn? ask;
+  String saveState = 'ok';
+  Box? boxSel; // مستطيل التحديد (عالمي)
+
+  // لوحة الإزاحة
+  bool padOn = true;
+  double padStep = .5;
+  ui.Offset? padPos;
+
+  Timer? _saveT, _toastT;
+  bool _ready = false;
+  bool get ready => _ready;
+
+  // ---------------------------------------------------------------- تهيئة
+  Future<void> init() async {
+    final s = await IoService.readAuto();
+    if (s != null) {
+      try {
+        pr = importProject(s);
+        pr.clearHistory();
+      } catch (_) {}
+    }
+    await imgs.ensure(pr);
+    _ready = true;
+    notifyListeners();
+  }
+
+  Pal get pal {
+    final base = pr.printBW ? Pal.bw : (dark ? Pal.dark : Pal.light);
+    return base.withOverrides(pr.pal);
+  }
+
+  Pal get exportPal => (pr.printBW ? Pal.bw : Pal.light).withOverrides(pr.pal);
+
+  void say(String s) {
+    toast = s;
+    _toastT?.cancel();
+    _toastT = Timer(const Duration(seconds: 3), () {
+      toast = null;
+      notifyListeners();
+    });
+    notifyListeners();
+  }
+
+  void refresh() => notifyListeners();
+
+  void togglePad() {
+    padOn = !padOn;
+    notifyListeners();
+  }
+
+  void changed() {
+    saveState = 'wait';
+    _saveT?.cancel();
+    _saveT = Timer(const Duration(milliseconds: 800), () async {
+      try {
+        await IoService.writeAuto(pr.encode());
+        saveState = 'ok';
+      } catch (_) {
+        saveState = 'fail';
+      }
+      notifyListeners();
+    });
+    // أزِل من التحديد ما لم يعد موجوداً
+    sel = sel.where((id) => pr.byId(id) != null).toSet();
+    notifyListeners();
+  }
+
+  /// نفّذ تعديلاً قابلاً للتراجع.
+  void edit(void Function() fn) {
+    pr.pushUndo();
+    fn();
+    changed();
+  }
+
+  void undo() {
+    if (pr.undo()) {
+      draft = [];
+      imgs.ensure(pr);
+      changed();
+    }
+  }
+
+  void redo() {
+    if (pr.redo()) changed();
+  }
+
+  // ---------------------------------------------------------------- العرض
+  void setCanvas(ui.Size s) {
+    final first = canvas == ui.Size.zero;
+    canvas = s;
+    if (first && s != ui.Size.zero) fitPaper();
+  }
+
+  void fitBox(Box b, {double pad = 24}) {
+    if (canvas == ui.Size.zero) return;
+    final w = m.max(b.w, 1e-3), h = m.max(b.h, 1e-3);
+    final k = m.min((canvas.width - pad * 2) / w, (canvas.height - pad * 2) / h);
+    vp.k = k;
+    vp.ox = canvas.width / 2 - b.center.x * k;
+    vp.oy = canvas.height / 2 - b.center.y * k;
+    notifyListeners();
+  }
+
+  void fitPaper() {
+    final pg = pr.page;
+    fitBox(Box(pg.ox, pg.oy, pg.ox + pg.wM, pg.oy + pg.hM));
+  }
+
+  void fitContent() {
+    final b = pr.contentBounds(withImages: true);
+    b == null ? fitPaper() : fitBox(b);
+  }
+
+  void zoomAt(ui.Offset f, double factor) {
+    final nk = (vp.k * factor).clamp(.02, 4000.0);
+    final f2 = nk / vp.k;
+    vp.ox = f.dx - (f.dx - vp.ox) * f2;
+    vp.oy = f.dy - (f.dy - vp.oy) * f2;
+    vp.k = nk;
+    notifyListeners();
+  }
+
+  void panBy(ui.Offset d) {
+    vp.ox += d.dx;
+    vp.oy += d.dy;
+    notifyListeners();
+  }
+
+  double get tolWorld => 14 / vp.k;
+
+  // ---------------------------------------------------------------- أدوات
+  void setTool(String t) {
+    tool = t;
+    draft = [];
+    cursor = null;
+    snapMark = null;
+    boxSel = null;
+    if (t != 'select') imgEdit = null;
+    if (t == 'side') say('اضغط قرب جهة البلوك المحدد');
+    if (t == 'corner') say('اضغط قرب زاوية القطعة');
+    notifyListeners();
+  }
+
+  void cancelDraft() {
+    draft = [];
+    cursor = null;
+    notifyListeners();
+  }
+
+  SnapRes snapAt(ui.Offset s, {bool useFrom = true}) {
+    final raw = vp.s2w(s);
+    final r = snapPoint(pr, raw, 12 / vp.k, snap, from: useFrom && draft.isNotEmpty ? draft.last : null);
+    snapMark = r.kind == 'none' ? null : r.p;
+    snapKind = r.kind;
+    return r;
+  }
+
+  P _r(P p) => P(rd(p.x), rd(p.y));
+
+  // ---------------------------------------------------------------- النقر
+  Future<void> onTap(ui.Offset s) async {
+    if (imgEdit != null) return;
+    switch (tool) {
+      case 'select': {
+        _tapSelect(vp.s2w(s));
+        break;
+      }
+      case 'rect':
+      case 'circle':
+      case 'dim':
+      case 'measure':
+      case 'calibrate': {
+        final p = _r(snapAt(s).p);
+        draft = [...draft, p];
+        if (draft.length == 2) await _finish2();
+        notifyListeners();
+        break;
+      }
+      case 'poly':
+      case 'road':
+      case 'line': {
+        final p = _r(snapAt(s).p);
+        if (draft.length >= 3 && tool != 'road' && p.distTo(draft.first) < tolWorld) {
+          await finishDraft();
+          return;
+        }
+        draft = [...draft, p];
+        notifyListeners();
+        break;
+      }
+      case 'text': {
+        final p = _r(snapAt(s, useFrom: false).p);
+        final v = await ask?.call('نص جديد', [const Fld.text('s', 'النص'), Fld.num('fs', 'الحجم (م)', pr.page.scale * 2.5 / 1000)]);
+        if (v != null && (v['s'] as String).trim().isNotEmpty) {
+          edit(() => sel = {pr.addText((v['s'] as String).trim(), p, fs: v['fs'] as double).id});
+        }
+        break;
+      }
+      case 'side': {
+        await _tapSide(vp.s2w(s));
+        break;
+      }
+      case 'corner': {
+        await _tapCorner(vp.s2w(s));
+        break;
+      }
+    }
+  }
+
+  void _tapSelect(P w) {
+    final o = pickAt(pr, w, tolWorld);
+    if (o == null) {
+      if (!multi) sel = {};
+    } else if (multi) {
+      sel = sel.contains(o.id) ? (sel.toSet()..remove(o.id)) : (sel.toSet()..add(o.id));
+    } else {
+      sel = {o.id};
+      // اختيار قطعة ضمن بلوك بنقرة مزدوجة يتم عبر "تحديد البلوك"
+    }
+    notifyListeners();
+  }
+
+  void selectBlockOfSel() {
+    final b = pr.blockOf(sel);
+    if (b == null) {
+      // البلوك = القطع المتلاصقة
+      final cl = pr.clusters(sel);
+      sel = {for (final c in cl) ...c.ids};
+    } else {
+      sel = {...sel, ...b.ids};
+    }
+    notifyListeners();
+  }
+
+  void selectAll() {
+    sel = {for (final o in pr.objs) if (pr.selectable(o)) o.id};
+    notifyListeners();
+  }
+
+  void clearSel() {
+    sel = {};
+    imgEdit = null;
+    notifyListeners();
+  }
+
+  Future<void> _finish2() async {
+    final a = draft[0], b = draft[1];
+    switch (tool) {
+      case 'rect': {
+        if ((a.x - b.x).abs() < 1e-6 || (a.y - b.y).abs() < 1e-6) {
+          draft = [];
+          return;
+        }
+        edit(() => sel = {pr.addRect(a, b).id});
+        draft = [];
+        break;
+      }
+      case 'circle': {
+        final r = a.distTo(b);
+        if (r > 1e-6) edit(() => sel = {pr.add(CircleObj(pr.newId(), '0', a, rd(r))).id});
+        draft = [];
+        break;
+      }
+      case 'dim': {
+        final off = pr.page.scale * 4 / 1000;
+        edit(() => sel = {pr.addDim(a, b, off).id});
+        draft = [];
+        break;
+      }
+      case 'measure': {
+        final d = b - a;
+        say('المسافة ${fmtNum(a.distTo(b))} م   (Δx ${fmtNum(d.x.abs())} • Δy ${fmtNum(d.y.abs())})');
+        draft = [];
+        break;
+      }
+      case 'calibrate': {
+        final img = pr.objs.whereType<ImageObj>().where(pr.live).firstOrNull;
+        if (img == null) {
+          say('لا توجد صورة مرجعية');
+          draft = [];
+          break;
+        }
+        final v = await ask?.call('معايرة', [Fld.num('d', 'المسافة الحقيقية بين النقطتين (م)', a.distTo(b))]);
+        draft = [];
+        if (v != null) {
+          final dist = v['d'] as double;
+          pr.pushUndo();
+          final r = pr.calibrate(img, a, b, dist);
+          r.ok ? say('تمت المعايرة ×${fmtNum(r.v!, 3)}') : say(r.err!);
+          changed();
+        }
+        break;
+      }
+    }
+  }
+
+  Future<void> finishDraft() async {
+    if (draft.length < 2) return;
+    switch (tool) {
+      case 'poly': {
+        if (draft.length < 3) return;
+        edit(() => sel = {pr.addPlot(draft).id});
+        break;
+      }
+      case 'line': {
+        final pts = draft;
+        edit(() => sel = {pr.addLine(pts).id});
+        break;
+      }
+      case 'road': {
+        final pts = draft;
+        final v = await ask?.call('خصائص الشارع', [
+          const Fld.num('w', 'العرض (م)', 12),
+          const Fld.text('n', 'الاسم (اختياري)'),
+        ]);
+        if (v == null) return;
+        edit(() => sel = {pr.addRoad(pts, v['w'] as double, name: v['n'] as String).id});
+        break;
+      }
+    }
+    draft = [];
+    notifyListeners();
+  }
+
+  void undoDraftPoint() {
+    if (draft.isNotEmpty) {
+      draft = draft.sublist(0, draft.length - 1);
+      notifyListeners();
+    }
+  }
+
+  // ---------------------------------------------------------------- سحب المحدد
+  P? _dragLast;
+  bool _dragMoved = false;
+  int? vertPlot;
+  int vertIdx = -1;
+
+  /// هل الضغط على عنصر محدد يمكن سحبه؟ يعيد نوع السحب.
+  String dragKind(ui.Offset s) {
+    if (imgEdit != null) return 'img';
+    if (tool != 'select' || sel.isEmpty) return 'pan';
+    final w = vp.s2w(s);
+    if (sel.length == 1) {
+      final o = pr.byId(sel.first);
+      if (o is Plot && pr.free(o)) {
+        for (int i = 0; i < o.pts.length; i++) {
+          if ((vp.w2s(o.pts[i]) - s).distance < 20) {
+            vertPlot = o.id;
+            vertIdx = i;
+            return 'vertex';
+          }
+        }
+      }
+    }
+    for (final id in sel) {
+      final o = pr.byId(id);
+      if (o != null && pr.free(o) && o.hit(w, tolWorld)) return 'move';
+    }
+    return 'pan';
+  }
+
+  void dragBegin(String kind, ui.Offset s) {
+    _dragLast = vp.s2w(s);
+    _dragMoved = false;
+    if (kind == 'img') imgDragBegin(s);
+  }
+
+  void dragUpdate(String kind, ui.Offset s) {
+    final w = vp.s2w(s);
+    if (_dragLast == null) return;
+    if (kind == 'move') {
+      if (!_dragMoved) {
+        pr.pushUndo();
+        _dragMoved = true;
+      }
+      final r = snapGroupDelta(w);
+      pr.move(sel, r.x, r.y);
+      _dragLast = _dragLast! + r;
+      notifyListeners();
+    } else if (kind == 'vertex' && vertPlot != null) {
+      final p = pr.byId(vertPlot!);
+      if (p is Plot) {
+        if (!_dragMoved) {
+          pr.pushUndo();
+          _dragMoved = true;
+        }
+        final sp = snapAt(s, useFrom: false).p;
+        pr.movePlotVertex(p, vertIdx, _r(sp));
+        notifyListeners();
+      }
+    } else if (kind == 'img') {
+      imgDragUpdate(s);
+    }
+  }
+
+  /// فرق الحركة (يُدوَّر لخطوة صغيرة إذا فُعّل الالتقاط على الشبكة).
+  P snapGroupDelta(P w) {
+    final d = w - _dragLast!;
+    return d;
+  }
+
+  void dragEnd(String kind) {
+    if (kind == 'move' && _dragMoved) {
+      final ids = sel.toSet();
+      if (pr.stickRoad && pr.stickMoved(ids, 10 / vp.k)) say('التصق الرصيف بالشارع');
+      // قرّب الإزاحة لدقة 5 مم
+      for (final o in pr.objsOf(ids)) {
+        _roundObj(o);
+      }
+      changed();
+    } else if (kind == 'vertex' && _dragMoved) {
+      changed();
+    } else if (kind == 'img' && _dragMoved) {
+      changed();
+    }
+    _dragLast = null;
+    _dragMoved = false;
+    vertPlot = null;
+    snapMark = null;
+    notifyListeners();
+  }
+
+  void _roundObj(Obj o) {
+    if (o is Plot) {
+      o.pts = o.pts.map((e) => P(rd(e.x), rd(e.y))).toList();
+    } else if (o is Road) {
+      o.pts = o.pts.map((e) => P(rd(e.x), rd(e.y))).toList();
+    }
+  }
+
+  // ---------------------------------------------------------------- الإطار
+  P? _boxA;
+  void boxStart(ui.Offset s) {
+    _boxA = vp.s2w(s);
+    boxSel = Box(_boxA!.x, _boxA!.y, _boxA!.x, _boxA!.y);
+  }
+
+  void boxMove(ui.Offset s) {
+    if (_boxA == null) return;
+    final b = vp.s2w(s);
+    boxSel = Box(m.min(_boxA!.x, b.x), m.min(_boxA!.y, b.y), m.max(_boxA!.x, b.x), m.max(_boxA!.y, b.y));
+    notifyListeners();
+  }
+
+  void boxEnd() {
+    if (boxSel != null) {
+      final ids = pickInBox(pr, boxSel!);
+      sel = multi ? {...sel, ...ids} : ids.toSet();
+    }
+    boxSel = null;
+    _boxA = null;
+    notifyListeners();
+  }
+
+  // ---------------------------------------------------------------- عمليات المحدد
+  bool get hasSel => sel.isNotEmpty;
+  List<Obj> get selObjs => pr.objsOf(sel);
+
+  void nudge(double dx, double dy) {
+    if (sel.isEmpty) return;
+    edit(() => pr.move(sel, dx, dy));
+  }
+
+  void rot90({bool ccw = true}) {
+    if (sel.isEmpty) return;
+    edit(() => pr.rotate90(sel, ccw: ccw));
+  }
+
+  Future<void> rotateCustom() async {
+    if (sel.isEmpty) return;
+    final v = await ask?.call('تدوير', [const Fld.num('a', 'الزاوية بالدرجات (موجب = مع عقارب الساعة)', 15)]);
+    if (v == null) return;
+    final b = pr.boundsOfIds(sel)!;
+    edit(() => pr.rotateBy(sel, v['a'] as double, b.center));
+  }
+
+  Future<void> scaleCustom() async {
+    if (sel.isEmpty) return;
+    final v = await ask?.call('تكبير / تصغير', [const Fld.num('k', 'معامل القياس', 1.1)]);
+    if (v == null || (v['k'] as double) <= 0) return;
+    final b = pr.boundsOfIds(sel)!;
+    edit(() => pr.scaleAbout(sel, v['k'] as double, b.center));
+  }
+
+  void mirrorH() {
+    if (sel.isNotEmpty) edit(() => pr.mirrorHorizontal(sel));
+  }
+
+  void mirrorV() {
+    if (sel.isNotEmpty) edit(() => pr.mirrorVertical(sel));
+  }
+
+  void duplicate() {
+    if (sel.isEmpty) return;
+    final b = pr.boundsOfIds(sel)!;
+    final off = m.max(b.w, 1) * .1 + 1;
+    edit(() => sel = pr.copy(sel, off, off).toSet());
+  }
+
+  Future<void> copyTo() async {
+    if (sel.isEmpty) return;
+    final v = await ask?.call('نسخ متعدد', [const Fld.num('n', 'عدد النسخ', 1), const Fld.num('dx', 'الإزاحة أفقياً (م)', 20), const Fld.num('dy', 'الإزاحة عمودياً (م)', 0)]);
+    if (v == null) return;
+    final n = (v['n'] as double).round().clamp(1, 200);
+    edit(() {
+      var cur = sel;
+      final all = <int>{};
+      for (int i = 1; i <= n; i++) {
+        final ids = pr.copy(sel, (v['dx'] as double) * i, (v['dy'] as double) * i);
+        all.addAll(ids);
+        cur = ids.toSet();
+      }
+      sel = all;
+    });
+  }
+
+  void deleteSel() {
+    if (sel.isEmpty) return;
+    edit(() {
+      pr.delete(sel);
+      sel = {};
+    });
+  }
+
+  Future<void> sidewalkDlg() async {
+    final pl = selObjs.whereType<Plot>().map((e) => e.id).toList();
+    if (pl.isEmpty) return say('حدد قطعاً أولاً');
+    final cur = pr.blockOf(pl);
+    final v = await ask?.call('رصيف للبلوك', [Fld.num('w', 'عرض الرصيف (م)', cur?.w ?? 3)]);
+    if (v == null) return;
+    final w = v['w'] as double;
+    edit(() {
+      if (w <= 0) {
+        pr.removeSidewalk(pl);
+      } else {
+        pr.addSidewalk(pl, w);
+      }
+    });
+  }
+
+  Future<void> roadAroundDlg() async {
+    final pl = selObjs.whereType<Plot>().map((e) => e.id).toList();
+    if (pl.length < 1) return say('حدد قطعة أو أكثر');
+    final multiBlocks = pr.clusters(pl).length > 1;
+    final v = await ask?.call('شارع حول البلوك', [
+      const Fld.num('w', 'عرض الشارع (م)', 12),
+      Fld.num('gap', 'المسافة من القطع (عرض الرصيف)', pr.gapFor(pl)),
+      const Fld.num('r', 'نصف قطر تدوير الزوايا (م)', 0),
+      const Fld.text('n', 'اسم الشارع (اختياري)'),
+      if (multiBlocks) const Fld.check('mid', 'شارع بين البلوكات', true),
+      if (multiBlocks) const Fld.check('adj', 'اضبط المسافة بين البلوكات = عرض الشارع', true),
+    ]);
+    if (v == null) return;
+    pr.pushUndo();
+    final r = pr.roadAround(pl, v['w'] as double, v['gap'] as double,
+        cornerR: v['r'] as double, middle: v['mid'] != false, adjust: v['adj'] != false, name: v['n'] as String);
+    if (!r.ok) {
+      pr.undo();
+      say(r.err!);
+      return;
+    }
+    if (pr.lastNote != null) say(pr.lastNote!);
+    // بعد الشارع: ضع الرصيف على الجهة الخارجية ليلتصق
+    changed();
+  }
+
+  Future<void> _tapSide(P w) async {
+    final pl = selObjs.whereType<Plot>().map((e) => e.id).toList();
+    if (pl.isEmpty) {
+      say('حدد البلوك أولاً');
+      setTool('select');
+      return;
+    }
+    final h = convexHull(pr.plotCorners(pl));
+    if (h.length < 3) return;
+    final i = pr.hullEdgeAt(h, w);
+    final v = await ask?.call('شارع على جهة', [const Fld.num('w', 'العرض (م)', 12), Fld.num('gap', 'المسافة (عرض الرصيف)', pr.gapFor(pl)), const Fld.text('n', 'الاسم (اختياري)')]);
+    if (v == null) return;
+    edit(() {
+      final r = pr.roadOnSide(pl, i, v['w'] as double, v['gap'] as double, name: v['n'] as String);
+      if (r.ok) sel = {r.v!.id};
+    });
+    setTool('select');
+  }
+
+  Future<void> _tapCorner(P w) async {
+    final pl = selObjs.whereType<Plot>().toList();
+    if (pl.length != 1) {
+      say('حدد قطعة واحدة أولاً');
+      setTool('select');
+      return;
+    }
+    final p = pl.first;
+    int bi = -1;
+    double bd = tolWorld * 2;
+    for (int i = 0; i < p.pts.length; i++) {
+      final d = p.pts[i].distTo(w);
+      if (d < bd) {
+        bd = d;
+        bi = i;
+      }
+    }
+    if (bi < 0) return say('اضغط أقرب إلى زاوية');
+    final v = await ask?.call('تعديل الزاوية', [
+      const Fld.choice('mode', 'النوع', 'rect90', {'rect90': 'زاوية قائمة 90°', 'angle': 'زاوية محددة', 'chamfer': 'شطف', 'fillet': 'تدوير (قوس)'}),
+      const Fld.num('val', 'الزاوية (درجة) — لنوع زاوية محددة', 90),
+      const Fld.choice('mv', 'ما الذي يتحرك', 'vertex', {'vertex': 'الرأس نفسه', 'next': 'الرأس التالي', 'prev': 'الرأس السابق'}),
+      const Fld.num('d', 'مسافة الشطف (م)', 2),
+      const Fld.num('r', 'نصف قطر التدوير (م)', 3),
+      const Fld.check('all', 'طبّق التدوير على كل الزوايا', false),
+    ]);
+    if (v == null) return;
+    final cp = CornerParams(mode: v['mode'] as String, val: v['val'] as double, mv: v['mv'] as String, d: v['d'] as double, r: v['r'] as double, all: v['all'] == true);
+    final r = pr.cornerCalc(p.pts, bi, cp);
+    if (!r.ok) return say(r.err!);
+    edit(() => pr.applyPoints(p, r.v!));
+    say('تم تعديل الزاوية');
+  }
+
+  Future<void> gridDlg() async {
+    final v = await ask?.call('مولّد قطع', [
+      const Fld.num('rows', 'عدد الصفوف', 2),
+      const Fld.num('cols', 'عدد الأعمدة', 5),
+      const Fld.num('w', 'عرض القطعة (م)', 10),
+      const Fld.num('h', 'طول القطعة (م)', 20),
+      const Fld.num('rot', 'تدوير (درجة)', 0),
+    ]);
+    if (v == null) return;
+    final rows = (v['rows'] as double).round().clamp(1, 60), cols = (v['cols'] as double).round().clamp(1, 60);
+    final c = vp.s2w(ui.Offset(canvas.width / 2, canvas.height / 2));
+    final w = v['w'] as double, h = v['h'] as double;
+    final o = P(rd((c.x - cols * w / 2).roundToDouble()), rd((c.y - rows * h / 2).roundToDouble()));
+    edit(() => sel = pr.addGrid(o, rows, cols, w, h, rotDeg: v['rot'] as double).map((e) => e.id).toSet());
+  }
+
+  Future<void> autoDims() async {
+    if (sel.isEmpty) return;
+    edit(() => pr.autoDimensions(sel, pr.page.scale * 4 / 1000));
+  }
+
+  // ---------------------------------------------------------------- الأرقام المعروضة
+  void setLabel(Plot p, String key, String value) {
+    edit(() {
+      p.freezeLabels();
+      p.lab[key] = value;
+    });
+  }
+
+  void resetLabels(Plot p) => edit(p.clearLabels);
+
+  Future<void> renumber() async {
+    final pl = pr.plots.where((p) => pr.free(p)).toList();
+    if (pl.isEmpty) return;
+    final v = await ask?.call('ترقيم القطع', [
+      const Fld.num('start', 'ابدأ من', 1),
+      const Fld.choice('ord', 'الترتيب', 'rows', {'rows': 'صفوف (من الأعلى لليسار)', 'cols': 'أعمدة'})
+    ]);
+    if (v == null) return;
+    final cols = v['ord'] == 'cols';
+    final tol = pl.map((p) => m.min(p.bounds.w, p.bounds.h)).reduce(m.min) * .5;
+    pl.sort((a, b) {
+      final ca = a.center, cb = b.center;
+      final pa = cols ? ca.x : ca.y, pb = cols ? cb.x : cb.y;
+      if ((pa - pb).abs() > tol) return pa.compareTo(pb);
+      return (cols ? ca.y : ca.x).compareTo(cols ? cb.y : cb.x);
+    });
+    int n = (v['start'] as double).round();
+    edit(() {
+      for (final p in pl) {
+        p.no = '${n++}';
+      }
+    });
+  }
+
+  // ---------------------------------------------------------------- الطبقات
+  void toggleLayer(Layer l, {bool? visible, bool? locked}) {
+    pr.pushUndo();
+    if (visible != null) l.visible = visible;
+    if (locked != null) l.locked = locked;
+    changed();
+  }
+
+  void unlockAll() {
+    pr.pushUndo();
+    for (final l in pr.layers) {
+      l.locked = false;
+      l.visible = true;
+    }
+    for (final o in pr.objs) {
+      o.locked = false;
+      o.hidden = false;
+    }
+    changed();
+    say('تم فتح كل الطبقات');
+  }
+
+  int get lockedCount => pr.layers.where((l) => l.locked).length + pr.objs.where((o) => o.locked).length;
+
+  void lockSel(bool v) {
+    if (sel.isEmpty) return;
+    edit(() {
+      for (final o in selObjs) {
+        o.locked = v;
+      }
+      if (v) sel = {};
+    });
+  }
+
+  // ---------------------------------------------------------------- الصورة المرجعية
+  Future<void> addImageFromPicker() async {
+    final f = await IoService.pick(image: true);
+    if (f == null) return;
+    try {
+      final codec = await ui.instantiateImageCodec(f.bytes);
+      final fr = await codec.getNextFrame();
+      final asp = fr.image.width / fr.image.height;
+      final key = 'img${DateTime.now().millisecondsSinceEpoch}';
+      final c = vp.s2w(ui.Offset(canvas.width / 2, canvas.height / 2));
+      final wM = (canvas.width / vp.k) * .7;
+      pr.pushUndo();
+      final o = pr.addImage(key, base64Encode(f.bytes), asp, c, wM, f.name)!;
+      await imgs.ensure(pr);
+      sel = {};
+      imgEdit = o.id;
+      tool = 'select';
+      changed();
+      say('وضع تحرير الصورة: اسحب لتحريكها أو اسحب الزوايا لتغيير الحجم');
+    } catch (_) {
+      say('تعذر قراءة الصورة');
+    }
+  }
+
+  ImageObj? get imgObj => imgEdit == null ? null : pr.byId(imgEdit!) as ImageObj?;
+
+  ImgDrag imgMode = ImgDrag.none;
+  int imgCorner = 0;
+
+  void imgDragBegin(ui.Offset s) {
+    final o = imgObj;
+    if (o == null) return;
+    imgMode = ImgDrag.none;
+    final cs = o.corners;
+    for (int i = 0; i < 4; i++) {
+      if ((vp.w2s(cs[i]) - s).distance < 26) {
+        imgMode = ImgDrag.corner;
+        imgCorner = i;
+      }
+    }
+    if (imgMode == ImgDrag.none) imgMode = ImgDrag.move;
+    pr.pushUndo();
+    _dragMoved = true;
+    _dragLast = vp.s2w(s);
+  }
+
+  /// هل لمس شاشة عند s يبدأ سحب الصورة؟ (داخلها أو على زاويتها)
+  bool imgTouch(ui.Offset s) {
+    final o = imgObj;
+    if (o == null) return false;
+    final w = vp.s2w(s);
+    if (o.hit(w, 0)) return true;
+    for (final c in o.corners) {
+      if ((vp.w2s(c) - s).distance < 30) return true;
+    }
+    return false;
+  }
+
+  void imgDragUpdate(ui.Offset s) {
+    final o = imgObj;
+    if (o == null || _dragLast == null) return;
+    final w = vp.s2w(s);
+    if (imgMode == ImgDrag.move) {
+      final d = w - _dragLast!;
+      o.c = o.c + d;
+      _dragLast = w;
+    } else if (imgMode == ImgDrag.corner) {
+      final c0 = o.corners[imgCorner];
+      final d0 = c0.distTo(o.c), d1 = w.distTo(o.c);
+      if (d0 > 1e-6 && d1 > 1e-6) {
+        final k = (d1 / d0).clamp(.2, 5.0);
+        o.w *= k;
+        o.h *= k;
+      }
+    }
+    notifyListeners();
+  }
+
+  void imgScale(double k) {
+    final o = imgObj;
+    if (o == null) return;
+    edit(() {
+      o.w *= k;
+      o.h *= k;
+    });
+  }
+
+  void imgRot90() {
+    final o = imgObj;
+    if (o != null) edit(() => o.rot = mod360(o.rot + 90));
+  }
+
+  void imgTilt(double d) {
+    final o = imgObj;
+    if (o != null) edit(() => o.rot = mod360(o.rot + d));
+  }
+
+  void imgOpacity(double v) {
+    final o = imgObj;
+    if (o != null) {
+      o.opacity = v.clamp(.1, 1.0);
+      changed();
+    }
+  }
+
+  void imgFit() {
+    final o = imgObj;
+    if (o == null) return;
+    final pg = pr.page;
+    final k = m.min(pg.wM * .95 / o.w, pg.hM * .95 / o.h);
+    edit(() {
+      o.w *= k;
+      o.h *= k;
+      o.c = P(pg.ox + pg.wM / 2, pg.oy + pg.hM / 2);
+    });
+  }
+
+  void imgDone() {
+    imgEdit = null;
+    notifyListeners();
+  }
+
+  void imgEditExisting() {
+    final o = pr.objs.whereType<ImageObj>().where(pr.live).firstOrNull;
+    if (o == null) return say('لا توجد صورة مرجعية');
+    imgEdit = o.id;
+    sel = {};
+    tool = 'select';
+    notifyListeners();
+  }
+
+  void imgRemove() {
+    final o = imgObj;
+    if (o == null) return;
+    edit(() {
+      pr.objs.remove(o);
+      pr.images.remove(o.key);
+      imgEdit = null;
+    });
+  }
+
+  // ---------------------------------------------------------------- مشروع / ملفات
+  Future<void> newProject() async {
+    pr = Project();
+    sel = {};
+    draft = [];
+    imgEdit = null;
+    changed();
+    fitPaper();
+  }
+
+  Future<void> openFile() async {
+    final f = await IoService.pick();
+    if (f == null) return;
+    try {
+      pr = importProject(utf8.decode(f.bytes));
+      pr.clearHistory();
+      await imgs.ensure(pr);
+      sel = {};
+      draft = [];
+      imgEdit = null;
+      changed();
+      fitPaper();
+      say('تم فتح ${f.name}');
+    } catch (e) {
+      say('ملف غير صالح');
+    }
+  }
+
+  String get safeName {
+    final n = pr.name.replaceAll(RegExp(r'[^\p{L}\p{N} ._-]', unicode: true), '').trim();
+    return n.isEmpty ? 'مخطط' : n;
+  }
+
+  Future<void> saveProject() async {
+    final p = await IoService.save('$safeName.lmap', utf8Bytes(pr.encode()));
+    if (p != null) say('تم الحفظ في الهاتف');
+  }
+
+  bool busy = false;
+
+  Future<void> export(String kind) async {
+    if (busy) return;
+    busy = true;
+    say('جارٍ التجهيز…');
+    try {
+      await imgs.ensure(pr);
+      String? p;
+      switch (kind) {
+        case 'pdf':
+          p = await IoService.save('$safeName.pdf', await exportPdf(pr, exportPal, imgs));
+          break;
+        case 'png':
+          p = await IoService.save('$safeName.png', await exportPng(pr, exportPal, imgs, dpi: 200));
+          break;
+        case 'dxf':
+          p = await IoService.save('$safeName.dxf', exportDxf(pr));
+          break;
+        case 'csv':
+          p = await IoService.save('$safeName.csv', utf8Bytes(plotsCsv(pr)));
+          break;
+      }
+      say(p == null ? 'أُلغي الحفظ' : 'تم الحفظ في الهاتف');
+    } catch (e) {
+      say('فشل التصدير: $e');
+    } finally {
+      busy = false;
+      notifyListeners();
+    }
+  }
+
+  // ---------------------------------------------------------------- إعدادات
+  void setPage(void Function(PageSetup) fn) {
+    pr.pushUndo();
+    fn(pr.page);
+    changed();
+  }
+
+  void setPal(String key, int? v) {
+    pr.pushUndo();
+    v == null ? pr.pal.remove(key) : pr.pal[key] = v;
+    changed();
+  }
+
+  void toggleDark() {
+    dark = !dark;
+    notifyListeners();
+  }
+
+  void setOpt(void Function() fn) {
+    fn();
+    changed();
+  }
+
+  @override
+  void dispose() {
+    _saveT?.cancel();
+    _toastT?.cancel();
+    super.dispose();
+  }
+}
