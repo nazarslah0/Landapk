@@ -207,17 +207,17 @@ void _plotProps(BuildContext context, AppState a, Plot p) {
                         if (isRect) {
                           final w = clean(edges[0].text), h = clean(edges[1].text);
                           if (w.isNotEmpty) {
-                            p.lab['e0'] = '${w}م';
-                            p.lab['e2'] = '${w}م';
+                            p.lab['e0'] = '$wم';
+                            p.lab['e2'] = '$wم';
                           }
                           if (h.isNotEmpty) {
-                            p.lab['e1'] = '${h}م';
-                            p.lab['e3'] = '${h}م';
+                            p.lab['e1'] = '$hم';
+                            p.lab['e3'] = '$hم';
                           }
                         } else {
                           for (int i = 0; i < n; i++) {
                             final s = clean(edges[i].text);
-                            if (s.isNotEmpty) p.lab['e$i'] = '${s}م';
+                            if (s.isNotEmpty) p.lab['e$i'] = '$sم';
                           }
                         }
                       });

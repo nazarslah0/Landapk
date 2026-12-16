@@ -556,12 +556,10 @@ class AppState extends ChangeNotifier {
     if (v == null) return;
     final n = (v['n'] as double).round().clamp(1, 200);
     edit(() {
-      var cur = sel;
       final all = <int>{};
       for (int i = 1; i <= n; i++) {
         final ids = pr.copy(sel, (v['dx'] as double) * i, (v['dy'] as double) * i);
         all.addAll(ids);
-        cur = ids.toSet();
       }
       sel = all;
     });
@@ -593,7 +591,7 @@ class AppState extends ChangeNotifier {
 
   Future<void> roadAroundDlg() async {
     final pl = selObjs.whereType<Plot>().map((e) => e.id).toList();
-    if (pl.length < 1) return say('حدد قطعة أو أكثر');
+    if (pl.isEmpty) return say('حدد قطعة أو أكثر');
     final multiBlocks = pr.clusters(pl).length > 1;
     final v = await ask?.call('شارع حول البلوك', [
       const Fld.num('w', 'عرض الشارع (م)', 12),
