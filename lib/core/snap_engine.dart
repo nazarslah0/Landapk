@@ -185,7 +185,7 @@ class SnapEngine {
     c.sort((a, b) => a.score.compareTo(b.score));
     var best = c.first;
     var t = best.t;
-    var mark = best.mark;
+    P? mark = best.mark;
     var kind = best.kind;
     // تمريرة ثانية: بعد ضلع-ضلع أو ضلع، حاذِ رأساً مع رأس على الامتداد
     if (best.kind == SnapKind.edgeEdge || best.kind == SnapKind.edge || best.kind == SnapKind.align) {
