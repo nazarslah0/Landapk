@@ -1,7 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:land_native/core/geom.dart';
 import 'package:land_native/core/legacy.dart';
-import 'package:land_native/core/model.dart';
 import 'package:land_native/core/project.dart';
 import 'package:land_native/core/dxf.dart';
 
