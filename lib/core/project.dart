@@ -81,6 +81,8 @@ class Project {
   bool printBW = false;
   bool streetNames = true;
   bool stickRoad = true;
+  bool showArea = true; // إظهار المساحة داخل القطعة
+  bool showEdges = true; // إظهار أطوال الأضلاع
   bool showPaper = true;
   Map<String, String> images = {}; // key -> base64
   Map<String, dynamic> snapCfg = {};
@@ -164,7 +166,7 @@ class Project {
       'next': nextId,
       'pal': pal,
       'snap': snapCfg,
-      'opt': {'bw': printBW, 'sn': streetNames, 'st': stickRoad, 'paper': showPaper},
+      'opt': {'bw': printBW, 'sn': streetNames, 'st': stickRoad, 'paper': showPaper, 'sa': showArea, 'se': showEdges},
       if (withImages) 'images': {for (final k in used) if (images[k] != null) k: images[k]},
     };
   }
@@ -193,6 +195,8 @@ class Project {
       streetNames = o['sn'] != false;
       stickRoad = o['st'] != false;
       showPaper = o['paper'] != false;
+      showArea = o['sa'] != false;
+      showEdges = o['se'] != false;
     }
     if (j['images'] is Map) (j['images'] as Map).forEach((k, v) => images[k.toString()] = v.toString());
   }
@@ -281,6 +285,63 @@ class Project {
     }
   }
 
+  /// محاذاة العناصر إلى إطار المجموعة: left/right/top/bottom/hcenter/vcenter.
+  void alignObjs(Iterable<int> ids, String mode) {
+    final l = _editable(ids).where((o) => o is! ImageObj).toList();
+    if (l.length < 2) return;
+    Box? u;
+    for (final o in l) {
+      u = u == null ? o.bounds : u.union(o.bounds);
+    }
+    for (final o in l) {
+      final b = o.bounds;
+      double dx = 0, dy = 0;
+      switch (mode) {
+        case 'left':
+          dx = u!.x0 - b.x0;
+          break;
+        case 'right':
+          dx = u!.x1 - b.x1;
+          break;
+        case 'top':
+          dy = u!.y0 - b.y0;
+          break;
+        case 'bottom':
+          dy = u!.y1 - b.y1;
+          break;
+        case 'hcenter':
+          dy = u!.center.y - b.center.y;
+          break;
+        case 'vcenter':
+          dx = u!.center.x - b.center.x;
+          break;
+      }
+      if (dx != 0 || dy != 0) o.apply(Xf.move(dx, dy));
+    }
+  }
+
+  /// توزيع متساوٍ للمسافات بين العناصر أفقياً (h=true) أو رأسياً.
+  void distributeObjs(Iterable<int> ids, {required bool horizontal}) {
+    final l = _editable(ids).where((o) => o is! ImageObj).toList();
+    if (l.length < 3) return;
+    l.sort((a, b) => horizontal ? a.bounds.x0.compareTo(b.bounds.x0) : a.bounds.y0.compareTo(b.bounds.y0));
+    final first = l.first.bounds, last = l.last.bounds;
+    double total = 0;
+    for (final o in l) {
+      total += horizontal ? o.bounds.w : o.bounds.h;
+    }
+    final span = horizontal ? last.x1 - first.x0 : last.y1 - first.y0;
+    final gap = (span - total) / (l.length - 1);
+    double cur = horizontal ? first.x1 : first.y1;
+    for (int i = 1; i < l.length - 1; i++) {
+      final b = l[i].bounds;
+      final target = cur + gap;
+      final d = horizontal ? target - b.x0 : target - b.y0;
+      l[i].apply(horizontal ? Xf.move(d, 0) : Xf.move(0, d));
+      cur = target + (horizontal ? b.w : b.h);
+    }
+  }
+
   void mirrorVertical(Iterable<int> ids) {
     final l = _editable(ids);
     if (l.isEmpty) return;
@@ -353,6 +414,11 @@ class Project {
       }
     }
     return out;
+  }
+
+  /// قطعة مستطيلة بالأبعاد: الزاوية العليا اليسرى [o]، العرض [w] (أفقي) والطول [l] (رأسي).
+  Plot addPlotSized(P o, double w, double l, {String? no}) {
+    return addPlot([P(o.x, o.y), P(o.x + w, o.y), P(o.x + w, o.y + l), P(o.x, o.y + l)], no: no);
   }
 
   Plot addRect(P a, P b) {
