@@ -1,9 +1,4 @@
-build/
 .dart_tool/
-android/
-windows/
-web/
-ios/
-desktop/node_modules/
-desktop/dist/
-desktop/assets/
+build/
+.flutter-plugins*
+*.iml
