@@ -83,6 +83,7 @@ class Project {
   bool stickRoad = true;
   bool showPaper = true;
   Map<String, String> images = {}; // key -> base64
+  Map<String, dynamic> snapCfg = {};
 
   final List<String> _undo = [];
   final List<String> _redo = [];
@@ -162,6 +163,7 @@ class Project {
       'page': page.toJson(),
       'next': nextId,
       'pal': pal,
+      'snap': snapCfg,
       'opt': {'bw': printBW, 'sn': streetNames, 'st': stickRoad, 'paper': showPaper},
       if (withImages) 'images': {for (final k in used) if (images[k] != null) k: images[k]},
     };
@@ -183,6 +185,7 @@ class Project {
     }
     nextId = m.max(((j['next'] ?? 1) as num).toInt(), mx + 1);
     pal = {};
+    snapCfg = j['snap'] is Map ? Map<String, dynamic>.from(j['snap'] as Map) : {};
     if (j['pal'] is Map) (j['pal'] as Map).forEach((k, v) => pal[k.toString()] = (v as num).toInt());
     final o = j['opt'];
     if (o is Map) {
