@@ -305,9 +305,7 @@ void showPageSettings(BuildContext context, AppState a) {
                 SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('أسماء الشوارع'), value: a.pr.streetNames, onChanged: (v) => a.setOpt(() => a.pr.streetNames = v)),
                 SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('التصاق الرصيف بالشارع'), value: a.pr.stickRoad, onChanged: (v) => a.setOpt(() => a.pr.stickRoad = v)),
                 SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('أبيض وأسود للطباعة'), value: a.pr.printBW, onChanged: (v) => a.setOpt(() => a.pr.printBW = v)),
-                SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('التقاط الشبكة'), value: a.snap.grid, onChanged: (v) => a.setOpt(() => a.snap.grid = v)),
-                SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('التقاط الكائنات'), value: a.snap.objects, onChanged: (v) => a.setOpt(() => a.snap.objects = v)),
-                SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('تعامد'), value: a.snap.ortho, onChanged: (v) => a.setOpt(() => a.snap.ortho = v)),
+                ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.control_camera), title: const Text('إعدادات المغناطيس'), onTap: () => showSnapSettings(context, a)),
                 const SizedBox(height: 8),
                 OutlinedButton.icon(onPressed: a.fitPaper, icon: const Icon(Icons.crop_landscape), label: const Text('عرض الورقة كاملة')),
               ]);
@@ -342,6 +340,40 @@ void showPalette(BuildContext context, AppState a) {
                     },
                   ),
                 const SizedBox(height: 12),
+              ]);
+            },
+          ));
+}
+
+
+// ------------------------------------------------------------------ المغناطيس
+void showSnapSettings(BuildContext context, AppState a) {
+  _sheet(
+      context,
+      (c) => ListenableBuilder(
+            listenable: a,
+            builder: (c, _) {
+              final s = a.snapS;
+              Widget sw(String t, bool v, void Function(bool) f) => SwitchListTile(contentPadding: EdgeInsets.zero, dense: true, title: Text(t), value: v, onChanged: (x) => a.setOpt(() => f(x)));
+              return ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(16, 0, 16, 24), children: [
+                Text('المغناطيس', style: Theme.of(c).textTheme.titleMedium),
+                sw('تشغيل المغناطيس', s.enabled, (v) => s.enabled = v),
+                Text('قوة الالتقاط: ${s.radiusPx.round()} بكسل'),
+                Slider(value: s.radiusPx, min: 6, max: 40, divisions: 34, onChanged: (v) => a.setOpt(() => s.radiusPx = v)),
+                const Divider(),
+                sw('رأس برأس / نهايات', s.vertex, (v) => s.vertex = v),
+                sw('رأس على ضلع', s.edge, (v) => s.edge = v),
+                sw('ضلع بضلع (محاذاة كاملة)', s.edgeEdge, (v) => s.edgeEdge = v),
+                sw('منتصف الضلع', s.mid, (v) => s.mid = v),
+                sw('تقاطع الخطوط', s.intersection, (v) => s.intersection = v),
+                sw('عمودي', s.perpendicular, (v) => s.perpendicular = v),
+                sw('امتداد الخطوط', s.extension, (v) => s.extension = v),
+                sw('محاذاة أفقية وعمودية', s.align, (v) => s.align = v),
+                const Divider(),
+                sw('أولوية الرؤوس على الأضلاع', s.vertexFirst, (v) => s.vertexFirst = v),
+                sw('التقاط الشبكة', s.grid, (v) => s.grid = v),
+                sw('الالتقاط مع الشوارع والأرصفة', s.roads, (v) => s.roads = v),
+                sw('تعامد أثناء الرسم', s.ortho, (v) => s.ortho = v),
               ]);
             },
           ));

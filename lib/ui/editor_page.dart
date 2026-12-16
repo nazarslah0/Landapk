@@ -254,6 +254,7 @@ class _EditorPageState extends State<EditorPage> {
         child: Row(children: [
           IconButton(tooltip: 'القائمة', icon: const Icon(Icons.menu), onPressed: () => showMainMenu(context, a)),
           Expanded(child: Text(a.pr.name, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.titleMedium)),
+          IconButton(tooltip: 'المغناطيس', icon: Icon(Icons.control_camera, color: a.snapS.enabled ? cs.primary : cs.outline), onPressed: () => a.setOpt(() => a.snapS.enabled = !a.snapS.enabled)),
           IconButton(tooltip: 'تراجع', icon: const Icon(Icons.undo), onPressed: a.pr.canUndo ? a.undo : null),
           IconButton(tooltip: 'إعادة', icon: const Icon(Icons.redo), onPressed: a.pr.canRedo ? a.redo : null),
           IconButton(tooltip: 'ملاءمة', icon: const Icon(Icons.fit_screen), onPressed: a.fitContent),

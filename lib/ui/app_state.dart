@@ -9,6 +9,7 @@ import '../core/legacy.dart';
 import '../core/model.dart';
 import '../core/project.dart';
 import '../core/snap.dart';
+import '../core/snap_engine.dart';
 import '../render/export.dart';
 import '../render/palette.dart';
 import '../render/scene.dart';
@@ -47,7 +48,8 @@ class AppState extends ChangeNotifier {
   String snapKind = 'none';
   bool dark = false;
   bool multi = false;
-  final SnapOpts snap = SnapOpts();
+  final SnapSettings snapS = SnapSettings();
+  SnapKind snapK = SnapKind.none;
   String? toast;
   int? imgEdit;
   AskFn? ask;
@@ -69,6 +71,7 @@ class AppState extends ChangeNotifier {
     if (s != null) {
       try {
         pr = importProject(s);
+        snapS.loadJson(pr.snapCfg);
         pr.clearHistory();
       } catch (_) {}
     }
@@ -102,6 +105,7 @@ class AppState extends ChangeNotifier {
   }
 
   void changed() {
+    pr.snapCfg = snapS.toJson();
     saveState = 'wait';
     _saveT?.cancel();
     _saveT = Timer(const Duration(milliseconds: 800), () async {
@@ -202,10 +206,11 @@ class AppState extends ChangeNotifier {
 
   SnapRes snapAt(ui.Offset s, {bool useFrom = true}) {
     final raw = vp.s2w(s);
-    final r = snapPoint(pr, raw, 12 / vp.k, snap, from: useFrom && draft.isNotEmpty ? draft.last : null);
-    snapMark = r.kind == 'none' ? null : r.p;
-    snapKind = r.kind;
-    return r;
+    final eng = SnapEngine.build(pr, snapS, vp.k, {});
+    final r = eng.snapPointAt(raw, from: useFrom && draft.isNotEmpty ? draft.last : null);
+    snapMark = r.kind == SnapKind.none || r.kind == SnapKind.grid ? null : r.mark;
+    snapK = r.kind;
+    return SnapRes(raw + r.t, r.kind.name);
   }
 
   P _r(P p) => P(rd(p.x), rd(p.y));
@@ -412,33 +417,80 @@ class AppState extends ChangeNotifier {
     return 'pan';
   }
 
+  // حالة سحب المجموعة: نحتفظ بالأصل ونحسب الموضع من الأصل + الإزاحة الخام + إزاحة الالتقاط
+  Map<int, Obj> _orig = {};
+  SnapEngine? _eng;
+  Features? _f0;
+  P? _startW;
+  SnapResult? _lastSnap;
+  bool _snappedEnd = false;
+
   void dragBegin(String kind, ui.Offset s) {
     _dragLast = vp.s2w(s);
+    _startW = _dragLast;
     _dragMoved = false;
+    _lastSnap = null;
+    _snappedEnd = false;
     if (kind == 'img') imgDragBegin(s);
+    if (kind == 'move') {
+      final ids = sel.where((id) => pr.byId(id) != null && pr.free(pr.byId(id)!)).toSet();
+      _orig = {for (final id in ids) id: pr.byId(id)!.clone()};
+      _f0 = SnapEngine.featuresOf(pr, ids);
+      _eng = SnapEngine.build(pr, snapS, vp.k, ids);
+    } else if (kind == 'vertex' && vertPlot != null) {
+      _eng = SnapEngine.build(pr, snapS, vp.k, {vertPlot!});
+    }
+  }
+
+  void _setObj(Obj o) {
+    final i = pr.objs.indexWhere((e) => e.id == o.id);
+    if (i >= 0) pr.objs[i] = o;
   }
 
   void dragUpdate(String kind, ui.Offset s) {
     final w = vp.s2w(s);
     if (_dragLast == null) return;
-    if (kind == 'move') {
+    if (kind == 'move' && _startW != null && _f0 != null && _eng != null) {
       if (!_dragMoved) {
         pr.pushUndo();
         _dragMoved = true;
       }
-      final r = snapGroupDelta(w);
-      pr.move(sel, r.x, r.y);
-      _dragLast = _dragLast! + r;
+      final raw = w - _startW!;
+      final sh = Features();
+      for (final p in _f0!.pts) {
+        sh.pts.add(p + raw);
+      }
+      for (final sg in _f0!.segs) {
+        sh.segs.add([sg[0] + raw, sg[1] + raw]);
+      }
+      P? ref;
+      if (sh.pts.isNotEmpty) {
+        final bb = boundsOf(sh.pts);
+        ref = P(bb.x0, bb.y0);
+      }
+      final r = _eng!.snapMove(sh, last: _lastSnap, gridRef: ref);
+      _lastSnap = r;
+      final tot = raw + r.t;
+      for (final e in _orig.entries) {
+        final c = e.value.clone()..apply(Xf.move(tot.x, tot.y));
+        _setObj(c);
+      }
+      snapMark = r.mark;
+      snapK = r.kind;
+      _snappedEnd = r.kind != SnapKind.none && r.kind != SnapKind.grid;
       notifyListeners();
-    } else if (kind == 'vertex' && vertPlot != null) {
+    } else if (kind == 'vertex' && vertPlot != null && _eng != null) {
       final p = pr.byId(vertPlot!);
       if (p is Plot) {
         if (!_dragMoved) {
           pr.pushUndo();
           _dragMoved = true;
         }
-        final sp = snapAt(s, useFrom: false).p;
-        pr.movePlotVertex(p, vertIdx, _r(sp));
+        final r = _eng!.snapPointAt(w);
+        final sp = w + r.t;
+        final exact = r.kind != SnapKind.none && r.kind != SnapKind.grid;
+        pr.movePlotVertex(p, vertIdx, exact ? sp : _r(sp));
+        snapMark = r.kind == SnapKind.none || r.kind == SnapKind.grid ? null : r.mark;
         notifyListeners();
       }
     } else if (kind == 'img') {
@@ -446,20 +498,18 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  /// فرق الحركة (يُدوَّر لخطوة صغيرة إذا فُعّل الالتقاط على الشبكة).
-  P snapGroupDelta(P w) {
-    final d = w - _dragLast!;
-    return d;
-  }
-
   void dragEnd(String kind) {
     if (kind == 'move' && _dragMoved) {
       final ids = sel.toSet();
-      if (pr.stickRoad && pr.stickMoved(ids, 10 / vp.k)) say('التصق الرصيف بالشارع');
-      // قرّب الإزاحة لدقة 5 مم
-      for (final o in pr.objsOf(ids)) {
-        _roundObj(o);
+      if (!_snappedEnd) {
+        if (pr.stickRoad && pr.stickMoved(ids, 10 / vp.k)) say('التصق الرصيف بالشارع');
+        for (final o in pr.objsOf(ids)) {
+          _roundObj(o);
+        }
+      } else {
+        say(_snapName(snapK));
       }
+      _warnOverlap(ids);
       changed();
     } else if (kind == 'vertex' && _dragMoved) {
       changed();
@@ -467,10 +517,46 @@ class AppState extends ChangeNotifier {
       changed();
     }
     _dragLast = null;
+    _startW = null;
     _dragMoved = false;
     vertPlot = null;
     snapMark = null;
+    _eng = null;
+    _f0 = null;
+    _orig = {};
     notifyListeners();
+  }
+
+  String _snapName(SnapKind k) {
+    switch (k) {
+      case SnapKind.vertex:
+        return 'التصاق: رأس برأس';
+      case SnapKind.edgeEdge:
+        return 'التصاق: ضلع بضلع';
+      case SnapKind.edge:
+        return 'التصاق: على الحافة';
+      case SnapKind.mid:
+        return 'التصاق: منتصف';
+      case SnapKind.align:
+        return 'محاذاة';
+      default:
+        return 'التصاق';
+    }
+  }
+
+  void _warnOverlap(Set<int> ids) {
+    final mv = pr.objsOf(ids).whereType<Plot>().toList();
+    if (mv.isEmpty) return;
+    for (final p in pr.plots) {
+      if (ids.contains(p.id) || !pr.live(p)) continue;
+      final bp = p.bounds;
+      for (final q in mv) {
+        if (bp.hits(q.bounds) && plotsOverlap(p.pts, q.pts)) {
+          say('تنبيه: تداخل بين القطعة ${q.no} والقطعة ${p.no}');
+          return;
+        }
+      }
+    }
   }
 
   void _roundObj(Obj o) {
@@ -913,6 +999,7 @@ class AppState extends ChangeNotifier {
     if (f == null) return;
     try {
       pr = importProject(utf8.decode(f.bytes));
+      snapS.loadJson(pr.snapCfg);
       pr.clearHistory();
       await imgs.ensure(pr);
       sel = {};
