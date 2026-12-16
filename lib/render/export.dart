@@ -7,24 +7,86 @@ import '../core/dxf.dart';
 import '../core/project.dart';
 import 'palette.dart';
 import 'scene.dart';
+import 'svg.dart';
 
-Future<Uint8List> exportPng(Project pr, Pal pal, ImgStore imgs, {double dpi = 150}) async {
-  final im = await renderSheet(pr, pal, imgs, dpi: dpi);
-  final bd = await im.toByteData(format: ui.ImageByteFormat.png);
-  return bd!.buffer.asUint8List();
+/// أعلى دقة مطلوبة دائماً. إن فشل الجهاز في تخصيص الذاكرة تُخفَّض تلقائياً بالقدر الأدنى الذي ينجح.
+const double kMaxDpi = 600;
+
+/// الدقة التي نجح بها آخر تصدير.
+double lastExportDpi = kMaxDpi;
+
+Future<Uint8List> exportPng(Project pr, Pal pal, ImgStore imgs) async {
+  double dpi = kMaxDpi;
+  while (true) {
+    try {
+      final im = await renderSheet(pr, pal, imgs, dpi: dpi);
+      final bd = await im.toByteData(format: ui.ImageByteFormat.png);
+      im.dispose();
+      lastExportDpi = dpi;
+      return bd!.buffer.asUint8List();
+    } catch (e) {
+      if (dpi <= 100) rethrow;
+      dpi *= .85;
+    }
+  }
 }
 
-Future<Uint8List> exportPdf(Project pr, Pal pal, ImgStore imgs, {double dpi = 200}) async {
-  final png = await exportPng(pr, pal, imgs, dpi: dpi);
+/// PDF بأعلى دقة: تُرسم الورقة على مربعات (tiles) متراكبة قليلاً ثم تُركّب بمقاس الورقة الحقيقي.
+Future<Uint8List> exportPdf(Project pr, Pal pal, ImgStore imgs, {void Function(String)? progress}) async {
+  double dpi = kMaxDpi;
+  while (true) {
+    try {
+      final r = await _pdfAt(pr, pal, imgs, dpi, progress);
+      lastExportDpi = dpi;
+      return r;
+    } catch (e) {
+      if (dpi <= 100) rethrow;
+      dpi *= .85;
+    }
+  }
+}
+
+Future<Uint8List> _pdfAt(Project pr, Pal pal, ImgStore imgs, double d, void Function(String)? progress) async {
+  final pg = pr.page;
+  final pxPerMm = d / 25.4;
+  final w = (pg.wMm * pxPerMm).round(), h = (pg.hMm * pxPerMm).round();
+  const tileSz = 2800;
+  const overlap = 2; // تراكب بكسلين لإخفاء خطوط الالتحام
+  final nx = (w / tileSz).ceil(), ny = (h / tileSz).ceil();
+  final fmt = PdfPageFormat(pg.wMm * PdfPageFormat.mm, pg.hMm * PdfPageFormat.mm);
+  final ptPerPx = fmt.width / w;
+  final items = <pw.Widget>[];
+  int done = 0;
+  for (int ty = 0; ty < ny; ty++) {
+    for (int tx = 0; tx < nx; tx++) {
+      final x0 = tx * tileSz, y0 = ty * tileSz;
+      final x1 = (x0 + tileSz + overlap).clamp(0, w), y1 = (y0 + tileSz + overlap).clamp(0, h);
+      final rect = ui.Rect.fromLTRB(x0.toDouble(), y0.toDouble(), x1.toDouble(), y1.toDouble());
+      final im = await renderSheet(pr, pal, imgs, dpi: d, tile: rect);
+      final bd = await im.toByteData(format: ui.ImageByteFormat.png);
+      im.dispose();
+      final img = pw.MemoryImage(bd!.buffer.asUint8List());
+      items.add(pw.Positioned(
+        left: x0 * ptPerPx,
+        top: y0 * ptPerPx,
+        child: pw.Image(img, width: (x1 - x0) * ptPerPx, height: (y1 - y0) * ptPerPx, fit: pw.BoxFit.fill),
+      ));
+      done++;
+      progress?.call('جارٍ التجهيز… $done/${nx * ny}');
+      await Future<void>.delayed(Duration.zero);
+    }
+  }
   final doc = pw.Document(title: pr.name, creator: 'Land');
-  final fmt = PdfPageFormat(pr.page.wMm * PdfPageFormat.mm, pr.page.hMm * PdfPageFormat.mm);
   doc.addPage(pw.Page(
     pageFormat: fmt,
     margin: pw.EdgeInsets.zero,
-    build: (ctx) => pw.Image(pw.MemoryImage(png), fit: pw.BoxFit.fill, width: fmt.width, height: fmt.height),
+    build: (ctx) => pw.SizedBox(width: fmt.width, height: fmt.height, child: pw.Stack(children: items)),
   ));
   return doc.save();
 }
+
+/// SVG متجهي (دقة لا نهائية).
+Uint8List exportSvgBytes(Project pr, Pal pal) => utf8Bytes(exportSvg(pr, pal));
 
 Uint8List exportDxf(Project pr) => utf8Bytes(projectToDxf(pr));
 

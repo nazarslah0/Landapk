@@ -93,7 +93,9 @@ class SceneOpts {
   bool forExport;
   Set<int> sel;
   int? imgEdit; // id صورة في وضع التحرير
-  SceneOpts(this.pal, {this.grid = true, this.paper = true, this.forExport = false, Set<int>? sel, this.imgEdit}) : sel = sel ?? {};
+  /// معامل تكبير الخطوط والنصوص (1 للشاشة، وdpi/160 للتصدير) كي تبقى النسب كما على الشاشة.
+  double ts;
+  SceneOpts(this.pal, {this.grid = true, this.paper = true, this.forExport = false, this.ts = 1, Set<int>? sel, this.imgEdit}) : sel = sel ?? {};
 }
 
 Path _poly(Vp v, List<P> pts, {bool close = true}) {
@@ -108,6 +110,7 @@ Path _poly(Vp v, List<P> pts, {bool close = true}) {
 
 void drawScene(Canvas c, Size size, Project pr, Vp v, SceneOpts so, ImgStore imgs) {
   final pal = so.pal;
+  final ts = so.ts;
   final viewBox = Box(v.s2w(Offset.zero).x, v.s2w(Offset.zero).y, v.s2w(Offset(size.width, size.height)).x, v.s2w(Offset(size.width, size.height)).y);
   final vb = viewBox.inflate(5 / v.k);
 
@@ -159,7 +162,7 @@ void drawScene(Canvas c, Size size, Project pr, Vp v, SceneOpts so, ImgStore img
     if (!viewBoxHits(vb, boundsOf(oh))) continue;
     final path = _poly(v, oh);
     c.drawPath(path, fill..color = Color(b.color ?? pal.swF.toARGB32()));
-    c.drawPath(path, stroke..color = pal.swB..strokeWidth = 1.2..strokeJoin = StrokeJoin.miter);
+    c.drawPath(path, stroke..color = pal.swB..strokeWidth = 1.2 * ts..strokeJoin = StrokeJoin.miter);
   }
 
   // الشوارع (ثلاث تمريرات: حدود، تعبئة، خط وسطي)
@@ -172,7 +175,7 @@ void drawScene(Canvas c, Size size, Project pr, Vp v, SceneOpts so, ImgStore img
         path,
         stroke
           ..color = pal.stB
-          ..strokeWidth = wpx + 2.4
+          ..strokeWidth = wpx + 2.4 * ts
           ..strokeCap = StrokeCap.butt
           ..strokeJoin = StrokeJoin.miter
           ..strokeMiterLimit = 4);
@@ -191,14 +194,14 @@ void drawScene(Canvas c, Size size, Project pr, Vp v, SceneOpts so, ImgStore img
   }
   for (final r in roads) {
     if (!viewBoxHits(vb, r.bounds)) continue;
-    if (r.dots && r.w * v.k > 14) {
+    if (r.dots && r.w * v.k > 14 * ts) {
       final dp = Paint()
         ..style = PaintingStyle.stroke
         ..color = pal.stB.withValues(alpha: .55)
-        ..strokeWidth = 1;
-      _dashed(c, r.pts.map(v.w2s).toList(), r.closed, dp, 8, 8);
+        ..strokeWidth = ts;
+      _dashed(c, r.pts.map(v.w2s).toList(), r.closed, dp, 8 * ts, 8 * ts);
     }
-    if (pr.streetNames && r.showName && r.name.isNotEmpty) _roadName(c, r, v, pal);
+    if (pr.streetNames && r.showName && r.name.isNotEmpty) _roadName(c, r, v, pal, ts);
   }
 
   // القطع
@@ -206,30 +209,30 @@ void drawScene(Canvas c, Size size, Project pr, Vp v, SceneOpts so, ImgStore img
     if (!pr.live(p) || !viewBoxHits(vb, p.bounds)) continue;
     final path = _poly(v, p.pts);
     c.drawPath(path, fill..color = Color(p.fill ?? pal.plotF.toARGB32()));
-    c.drawPath(path, stroke..color = Color(p.border ?? pal.plotB.toARGB32())..strokeWidth = 1.4..strokeJoin = StrokeJoin.miter);
+    c.drawPath(path, stroke..color = Color(p.border ?? pal.plotB.toARGB32())..strokeWidth = 1.4 * ts..strokeJoin = StrokeJoin.miter);
   }
   for (final p in pr.plots) {
     if (!pr.live(p) || !viewBoxHits(vb, p.bounds)) continue;
-    _plotLabels(c, p, v, pal);
+    _plotLabels(c, p, v, pal, ts, pr.showArea, pr.showEdges);
   }
 
   // خطوط ودوائر
   for (final o in pr.objs) {
     if (!pr.live(o)) continue;
     if (o is Line) {
-      c.drawPath(_poly(v, o.pts, close: o.closed), stroke..color = Color(o.color ?? pal.text.toARGB32())..strokeWidth = o.lw..strokeCap = StrokeCap.round);
+      c.drawPath(_poly(v, o.pts, close: o.closed), stroke..color = Color(o.color ?? pal.text.toARGB32())..strokeWidth = o.lw * ts..strokeCap = StrokeCap.round);
     } else if (o is CircleObj) {
       final ctr = v.w2s(o.c);
-      c.drawCircle(ctr, o.r * v.k, stroke..color = Color(o.color ?? pal.circle.toARGB32())..strokeWidth = 1.4);
+      c.drawCircle(ctr, o.r * v.k, stroke..color = Color(o.color ?? pal.circle.toARGB32())..strokeWidth = 1.4 * ts);
     }
   }
   // أبعاد ونصوص
   for (final o in pr.objs) {
     if (!pr.live(o)) continue;
     if (o is Dim) {
-      _dim(c, o, v, pal);
+      _dim(c, o, v, pal, ts);
     } else if (o is TextObj) {
-      final px = m.max(7.0, o.fs * v.k);
+      final px = m.max(7.0 * ts, o.fs * v.k);
       drawText(c, o.s, v.w2s(o.p), px, Color(o.color ?? pal.text.toARGB32()), rad: o.rot * d2r, bold: o.bold);
     }
   }
@@ -277,6 +280,16 @@ void drawScene(Canvas c, Size size, Project pr, Vp v, SceneOpts so, ImgStore img
         }
       }
     }
+    // مقابض التحجيم من زوايا إطار المحدد
+    final sh = scaleHandles(pr, so.sel, v);
+    if (sh != null) {
+      c.drawRect(sh.box, Paint()..style = PaintingStyle.stroke..color = pal.sel.withValues(alpha: .7)..strokeWidth = 1.2);
+      for (final h in sh.handles) {
+        c.drawCircle(h, 10, Paint()..color = pal.sel);
+        c.drawCircle(h, 10, Paint()..style = PaintingStyle.stroke..color = pal.paper..strokeWidth = 2);
+        c.drawCircle(h, 3, Paint()..color = pal.paper);
+      }
+    }
   }
 }
 
@@ -320,7 +333,7 @@ void _dashed(Canvas c, List<Offset> pts, bool closed, Paint p, double on, double
   }
 }
 
-void _roadName(Canvas c, Road r, Vp v, Pal pal) {
+void _roadName(Canvas c, Road r, Vp v, Pal pal, double ts) {
   // أطول مقطع
   P? best;
   P? bd;
@@ -335,44 +348,64 @@ void _roadName(Canvas c, Road r, Vp v, Pal pal) {
     }
   }
   if (best == null || bd == null) return;
-  final px = m.min(r.w * v.k * .5, 16.0);
-  if (px < 8) return;
+  final px = m.min(r.w * v.k * .5, 16.0 * ts);
+  if (px < 8 * ts) return;
   final tw = textSize(r.name, px).width;
   if (tw > bl * v.k * .9) return;
   drawText(c, r.name, v.w2s(best), px, pal.text, rad: readableAngle(bd));
 }
 
-void _plotLabels(Canvas c, Plot p, Vp v, Pal pal) {
+void _plotLabels(Canvas c, Plot p, Vp v, Pal pal, double ts, bool showArea, bool showEdges) {
   final b = p.bounds;
-  final wpx = b.w * v.k, hpx = b.h * v.k;
-  if (wpx < 22 || hpx < 16) return;
+  // الأبعاد بما يكافئ بكسلات الشاشة، كي تتطابق قرارات الإظهار بين الشاشة والتصدير.
+  final wpx = b.w * v.k / ts, hpx = b.h * v.k / ts;
+  if (wpx < 18 || hpx < 14) return;
   final ctr = v.w2s(areaCentroid(p.pts));
-  final base = 12.0 * p.fs;
-  final fsPx = base.clamp(8.0, 22.0);
-  drawText(c, p.no, ctr - Offset(0, fsPx * .65), fsPx * 1.15, pal.text, bold: true);
-  if (hpx > 36 && wpx > 50) {
-    drawText(c, p.areaText, ctr + Offset(0, fsPx * .7), fsPx * .8, pal.text.withValues(alpha: .75));
+  final fs0 = (12.0 * p.fs).clamp(8.0, 22.0);
+  final numSz = fs0 * 1.15 * ts;
+  final tsz = textSize(p.no, numSz, bold: true);
+  final r = m.max(tsz.width, tsz.height) / 2 + numSz * .32; // نصف قطر الدائرة
+  final withCircle = wpx >= 28 && hpx >= 24 && (2 * r / ts) < m.min(wpx, hpx) * .9;
+  final areaSz = fs0 * .8 * ts;
+  final areaH = areaSz * 1.1;
+  final gap = fs0 * .25 * ts;
+  final showAreaNow = showArea && hpx > 48 && wpx > 44;
+  final blockH = showAreaNow ? 2 * r + gap + areaH : 2 * r;
+  final cc = Offset(ctr.dx, ctr.dy - blockH / 2 + r);
+  if (withCircle) {
+    c.drawCircle(
+        cc,
+        r,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..isAntiAlias = true
+          ..color = Color(p.circleColor ?? pal.circle.toARGB32())
+          ..strokeWidth = 1.2 * ts);
   }
-  if (wpx > 70 && hpx > 50) {
-    final cc = vcenter(p.pts);
+  drawText(c, p.no, cc, numSz, pal.text, bold: true);
+  if (showAreaNow) {
+    drawText(c, p.areaText, Offset(ctr.dx, cc.dy + r + gap + areaH / 2), areaSz, pal.text.withValues(alpha: .8));
+  }
+  if (showEdges && wpx > 70 && hpx > 50) {
+    final cen = vcenter(p.pts);
     for (int i = 0; i < p.pts.length; i++) {
       final a = p.pts[i], q = p.pts[(i + 1) % p.pts.length];
-      final lpx = a.distTo(q) * v.k;
+      final lpx = a.distTo(q) * v.k / ts;
       if (lpx < 46) continue;
       final mp = mid(a, q);
       var n = (q - a).unit.perp;
-      if (n.dot(mp - cc) < 0) n = -n;
-      final pos = v.w2s(mp) - Offset(n.x, n.y) * (fsPx * .55 + 3);
-      drawText(c, p.edgeText(i), pos, fsPx * .75, pal.text, rad: readableAngle(q - a));
+      if (n.dot(mp - cen) < 0) n = -n;
+      final pos = v.w2s(mp) - Offset(n.x, n.y) * (fs0 * .55 * ts + 3 * ts);
+      drawText(c, p.edgeText(i), pos, fs0 * .75 * ts, pal.dim, rad: readableAngle(q - a));
     }
   }
 }
 
-void _dim(Canvas c, Dim d, Vp v, Pal pal) {
+void _dim(Canvas c, Dim d, Vp v, Pal pal, double ts) {
   final l = d.line;
   final paint = Paint()
     ..color = pal.dim
-    ..strokeWidth = 1
+    ..strokeWidth = ts
     ..style = PaintingStyle.stroke;
   c.drawLine(v.w2s(d.a), v.w2s(l[0]), paint);
   c.drawLine(v.w2s(d.b), v.w2s(l[1]), paint);
@@ -382,10 +415,10 @@ void _dim(Canvas c, Dim d, Vp v, Pal pal) {
     final p0 = v.w2s(e[0]);
     final dir = e[1];
     final dv = Offset(dir.x, dir.y), pv = Offset(-dir.y, dir.x);
-    c.drawLine(p0, p0 + dv * 8 + pv * 3, paint);
-    c.drawLine(p0, p0 + dv * 8 - pv * 3, paint);
+    c.drawLine(p0, p0 + dv * 8 * ts + pv * 3 * ts, paint);
+    c.drawLine(p0, p0 + dv * 8 * ts - pv * 3 * ts, paint);
   }
-  drawText(c, fmtNum(d.length), v.w2s(mid(l[0], l[1])) - Offset(0, 8), 10, pal.dim, rad: readableAngle(d.b - d.a));
+  drawText(c, fmtNum(d.length), v.w2s(mid(l[0], l[1])) - Offset(0, 8 * ts), 10 * ts, pal.dim, rad: readableAngle(d.b - d.a));
 }
 
 /// إطار الورقة وشكلها.
@@ -397,15 +430,15 @@ void drawPaper(Canvas c, Project pr, Vp v, Pal pal, SceneOpts so) {
     c.drawRect(r.shift(const Offset(3, 4)), Paint()..color = const Color(0x22000000));
     c.drawRect(r, Paint()..color = pal.paper);
   }
-  c.drawRect(r, Paint()..style = PaintingStyle.stroke..color = pal.paperLine..strokeWidth = so.forExport ? 2 : 1);
+  c.drawRect(r, Paint()..style = PaintingStyle.stroke..color = pal.paperLine..strokeWidth = (so.forExport ? 1.6 : 1.0) * so.ts);
   if (pg.frame) {
     final mg = 10 * pg.scale / 1000 * v.k; // هامش 10مم على الورق
-    c.drawRect(r.deflate(mg), Paint()..style = PaintingStyle.stroke..color = pal.paperLine..strokeWidth = so.forExport ? 3 : 1.6);
+    c.drawRect(r.deflate(mg), Paint()..style = PaintingStyle.stroke..color = pal.paperLine..strokeWidth = (so.forExport ? 2.4 : 1.6) * so.ts);
     final mmPx = pg.scale / 1000 * v.k; // بكسل لكل 1مم ورقي
     if (pg.titleBlock) {
       final tw = 90 * mmPx, th = 22 * mmPx;
       final tr = Rect.fromLTWH(r.right - mg - tw, r.bottom - mg - th, tw, th);
-      final lp = Paint()..style = PaintingStyle.stroke..color = pal.paperLine..strokeWidth = so.forExport ? 2 : 1;
+      final lp = Paint()..style = PaintingStyle.stroke..color = pal.paperLine..strokeWidth = (so.forExport ? 1.6 : 1.0) * so.ts;
       c.drawRect(tr, lp);
       c.drawLine(Offset(tr.left, tr.top + th / 2), Offset(tr.right, tr.top + th / 2), lp);
       drawText(c, pr.name, Offset(tr.center.dx, tr.top + th / 4), 5 * mmPx, pal.text, bold: true);
@@ -426,7 +459,7 @@ void drawPaper(Canvas c, Project pr, Vp v, Pal pal, SceneOpts so) {
       // مقياس رسم 50م
       final len = 50 * v.k;
       final x0 = r.left + mg + 10 * mmPx, y0 = r.bottom - mg - 8 * mmPx;
-      final lp = Paint()..color = pal.text..strokeWidth = so.forExport ? 3 : 1.5;
+      final lp = Paint()..color = pal.text..strokeWidth = (so.forExport ? 2.4 : 1.5) * so.ts;
       c.drawLine(Offset(x0, y0), Offset(x0 + len, y0), lp);
       for (int i = 0; i <= 5; i++) {
         c.drawLine(Offset(x0 + len * i / 5, y0 - 3 * mmPx), Offset(x0 + len * i / 5, y0), lp);
@@ -436,18 +469,55 @@ void drawPaper(Canvas c, Project pr, Vp v, Pal pal, SceneOpts so) {
   }
 }
 
-/// يرسم الورقة إلى PNG بدقة dpi.
-Future<Image> renderSheet(Project pr, Pal pal, ImgStore imgs, {double dpi = 150}) async {
+/// مقابض التحجيم: إطار المحدد على الشاشة + أماكن المقابض (خارج الزوايا) + الزوايا العالمية.
+class ScaleHandles {
+  final Rect box;
+  final List<Offset> handles; // tl, tr, br, bl
+  final List<P> corners; // نفس الترتيب بالمتر
+  ScaleHandles(this.box, this.handles, this.corners);
+}
+
+ScaleHandles? scaleHandles(Project pr, Set<int> sel, Vp v) {
+  Box? b;
+  for (final o in pr.objsOf(sel)) {
+    if (o is ImageObj || !pr.free(o)) continue;
+    b = b == null ? o.bounds : b.union(o.bounds);
+  }
+  if (b == null) return null;
+  final a = v.w2s(P(b.x0, b.y0)), d = v.w2s(P(b.x1, b.y1));
+  final box = Rect.fromPoints(a, d);
+  const g = 18.0;
+  final hs = [
+    Offset(box.left - g, box.top - g),
+    Offset(box.right + g, box.top - g),
+    Offset(box.right + g, box.bottom + g),
+    Offset(box.left - g, box.bottom + g),
+  ];
+  return ScaleHandles(box, hs, [P(b.x0, b.y0), P(b.x1, b.y0), P(b.x1, b.y1), P(b.x0, b.y1)]);
+}
+
+/// أقصى حجم آمن للصورة (بكسل كلي) كي لا تنفد الذاكرة.
+double safeDpi(Project pr, double wantDpi, double maxPixels) {
+  final pg = pr.page;
+  final mm2 = pg.wMm * pg.hMm;
+  final cap = m.sqrt(maxPixels / mm2) * 25.4;
+  return m.min(wantDpi, cap);
+}
+
+/// يرسم الورقة (أو جزءاً منها tile بالبكسل) إلى صورة بدقة dpi. النسب مطابقة للشاشة تماماً.
+Future<Image> renderSheet(Project pr, Pal pal, ImgStore imgs, {double dpi = 150, Rect? tile}) async {
   final pg = pr.page;
   final pxPerMm = dpi / 25.4;
   final k = pxPerMm * 1000 / pg.scale; // بكسل لكل متر
   final w = (pg.wMm * pxPerMm).round(), h = (pg.hMm * pxPerMm).round();
+  final t = tile ?? Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble());
   final rec = PictureRecorder();
   final c = Canvas(rec);
+  c.clipRect(Rect.fromLTWH(0, 0, t.width, t.height));
+  c.translate(-t.left, -t.top);
   c.drawRect(Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()), Paint()..color = pal.paper);
   final v = Vp(k, -pg.ox * k, -pg.oy * k);
-  final so = SceneOpts(pal, grid: false, paper: true, forExport: true);
-  c.clipRect(Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()));
+  final so = SceneOpts(pal, grid: false, paper: true, forExport: true, ts: dpi / 160);
   drawScene(c, Size(w.toDouble(), h.toDouble()), pr, v, so, imgs);
-  return rec.endRecording().toImage(w, h);
+  return rec.endRecording().toImage(t.width.round(), t.height.round());
 }
