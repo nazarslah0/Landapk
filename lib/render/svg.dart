@@ -102,11 +102,15 @@ String exportSvg(Project pr, Pal pal) {
     final showAreaNow = pr.showArea && hpx > 48 && wpx > 44;
     final blockH = showAreaNow ? 2 * r + gap + areaH : 2 * r;
     final cc = P(ctr.x, ctr.y - blockH / 2 + r);
+    if (p.plain) {
+      if (pr.showArea && hpx > 28 && wpx > 44) text(p.areaText, ctr, areaSz * 1.15, pal.text);
+    } else {
     if (withCircle) {
       sb.writeln("<circle cx='${_n(cc.x)}' cy='${_n(cc.y)}' r='${_n(r)}' fill='none' stroke='${_hex(Color(p.circleColor ?? pal.circle.toARGB32()))}' stroke-width='${_n(1.2 * u)}'/>");
     }
     text(p.no, cc, numSz, pal.text, bold: true);
     if (showAreaNow) text(p.areaText, P(ctr.x, cc.y + r + gap + areaH / 2), areaSz, pal.text);
+    }
     if (pr.showEdges && wpx > 70 && hpx > 50) {
       final cen = vcenter(p.pts);
       for (int i = 0; i < p.pts.length; i++) {

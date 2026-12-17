@@ -398,9 +398,13 @@ void _plotLabels(Canvas c, Plot p, Vp v, Pal pal, double ts, bool showArea, bool
   final areaSz = fs0 * .8 * ts;
   final areaH = areaSz * 1.1;
   final gap = fs0 * .25 * ts;
-  final showAreaNow = showArea && hpx > 48 && wpx > 44;
+  final plain = p.plain;
+  final showAreaNow = showArea && (plain ? (hpx > 28 && wpx > 44) : (hpx > 48 && wpx > 44));
   final blockH = showAreaNow ? 2 * r + gap + areaH : 2 * r;
   final cc = Offset(ctr.dx, ctr.dy - blockH / 2 + r);
+  if (plain) {
+    if (showAreaNow) drawText(c, p.areaText, ctr, areaSz * 1.15, pal.text.withValues(alpha: .85));
+  } else {
   if (withCircle) {
     c.drawCircle(
         cc,
@@ -414,6 +418,7 @@ void _plotLabels(Canvas c, Plot p, Vp v, Pal pal, double ts, bool showArea, bool
   drawText(c, p.no, cc, numSz, pal.text, bold: true);
   if (showAreaNow) {
     drawText(c, p.areaText, Offset(ctr.dx, cc.dy + r + gap + areaH / 2), areaSz, pal.text.withValues(alpha: .8));
+  }
   }
   if (showEdges && wpx > 70 && hpx > 50) {
     final cen = vcenter(p.pts);
