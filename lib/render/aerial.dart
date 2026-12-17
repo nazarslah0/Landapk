@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 import '../core/geo.dart';
 import '../core/geom.dart';
+import 'scene.dart' show Vp;
 
 class AerialStore {
   final Map<String, ui.Image> _cache = {};
