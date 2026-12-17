@@ -127,7 +127,7 @@ void drawScene(Canvas c, Size size, Project pr, Vp v, SceneOpts so, ImgStore img
 
   // الصور
   for (final o in pr.objs.whereType<ImageObj>()) {
-    if (!pr.live(o)) continue;
+    if (!pr.live(o) || so.forExport) continue; // الصور المرجعية لا تُصدَّر
     final im = imgs.get(o.key);
     if (im == null) continue;
     c.save();
@@ -213,7 +213,7 @@ void drawScene(Canvas c, Size size, Project pr, Vp v, SceneOpts so, ImgStore img
   }
   for (final p in pr.plots) {
     if (!pr.live(p) || !viewBoxHits(vb, p.bounds)) continue;
-    _plotLabels(c, p, v, pal, ts, pr.showArea, pr.showEdges);
+    _plotLabels(c, p, v, pal, ts, pr.showArea, pr.showEdges, so.forExport);
   }
 
   // خطوط ودوائر
@@ -384,11 +384,11 @@ void _roadName(Canvas c, Road r, Vp v, Pal pal, double ts) {
   drawText(c, r.name, v.w2s(best), px, pal.text, rad: readableAngle(bd));
 }
 
-void _plotLabels(Canvas c, Plot p, Vp v, Pal pal, double ts, bool showArea, bool showEdges) {
+void _plotLabels(Canvas c, Plot p, Vp v, Pal pal, double ts, bool showArea, bool showEdges, bool force) {
   final b = p.bounds;
   // الأبعاد بما يكافئ بكسلات الشاشة، كي تتطابق قرارات الإظهار بين الشاشة والتصدير.
   final wpx = b.w * v.k / ts, hpx = b.h * v.k / ts;
-  if (wpx < 18 || hpx < 14) return;
+  if (!force && (wpx < 18 || hpx < 14)) return;
   final ctr = v.w2s(areaCentroid(p.pts));
   final fs0 = (12.0 * p.fs).clamp(8.0, 22.0);
   final numSz = fs0 * 1.15 * ts;
@@ -420,12 +420,13 @@ void _plotLabels(Canvas c, Plot p, Vp v, Pal pal, double ts, bool showArea, bool
     drawText(c, p.areaText, Offset(ctr.dx, cc.dy + r + gap + areaH / 2), areaSz, pal.text.withValues(alpha: .8));
   }
   }
-  if (showEdges && wpx > 70 && hpx > 50) {
+  // عند التصدير تُكتب أطوال أضلاع كل قطعة دائماً (الطول والعرض)
+  if (force || (showEdges && wpx > 70 && hpx > 50)) {
     final cen = vcenter(p.pts);
     for (int i = 0; i < p.pts.length; i++) {
       final a = p.pts[i], q = p.pts[(i + 1) % p.pts.length];
       final lpx = a.distTo(q) * v.k / ts;
-      if (lpx < 46) continue;
+      if (lpx < (force ? 12 : 46)) continue;
       final mp = mid(a, q);
       var n = (q - a).unit.perp;
       if (n.dot(mp - cen) < 0) n = -n;
