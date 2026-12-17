@@ -1,4 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:land_native/core/blockfill.dart';
+import 'package:land_native/core/geo.dart';
 import 'package:land_native/core/geom.dart';
 import 'package:land_native/core/project.dart';
 import 'package:land_native/core/stats.dart';
@@ -49,5 +51,31 @@ void main() {
     final q = Project()..loadJson(Map<String, dynamic>.from(pr.toJson() as Map));
     expect(q.showArea, false);
     expect(q.showEdges, false);
+  });
+
+  test('تعبئة بلوك بنقرة بين شوارع', () {
+    final pr = Project();
+    pr.addRoad([P(0, 0), P(112, 0), P(112, 72), P(0, 72)], 12, closed: true);
+    final r = fillBlock(pr, P(56, 36), w: 15, l: 20);
+    expect(r.error, isNull);
+    expect(r.plots.length, greaterThanOrEqualTo(15));
+    expect(r.plots.length, lessThanOrEqualTo(18));
+  });
+
+  test('بلوك مفتوح يعيد خطأ', () {
+    final pr = Project();
+    pr.addRoad([P(0, 0), P(100, 0)], 12);
+    final r = fillBlock(pr, P(50, 40), w: 15, l: 20);
+    expect(r.error, isNotNull);
+  });
+
+  test('ربط جغرافي ذهاباً وإياباً', () {
+    final g = GeoRef(lat: 24.7136, lng: 46.6753, wx: 10, wy: 20);
+    final w = g.toWorld(g.mx0, g.my0);
+    expect(w.x, closeTo(10, 1e-9));
+    expect(w.y, closeTo(20, 1e-9));
+    final p = g.toMerc(P(110, 20));
+    expect(p.x - g.mx0, closeTo(100 / g.c, 1e-6));
+    expect(GeoRef.parse('24.7136, 46.6753')!.$2, closeTo(46.6753, 1e-9));
   });
 }
