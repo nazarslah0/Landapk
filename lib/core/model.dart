@@ -93,6 +93,7 @@ abstract class Obj {
           ..fill = (j['fill'] as num?)?.toInt()
           ..border = (j['bd'] as num?)?.toInt()
           ..circleColor = (j['cc'] as num?)?.toInt()
+          ..plain = j['pl'] == true
           ..fs = ((j['fs'] ?? 1) as num).toDouble();
         break;
       case 'road':
@@ -162,6 +163,8 @@ class Plot extends Obj {
   int? border;
   int? circleColor;
   double fs = 1;
+  /// أرض مضلعة: بلا دائرة ورقم داخلها (تُعرض المساحة والأطوال فقط).
+  bool plain = false;
   Plot(super.id, super.layer, this.pts, {this.no = ''});
   @override
   String get kind => 'plot';
@@ -226,6 +229,7 @@ class Plot extends Obj {
     ..border = border
     ..circleColor = circleColor
     ..fs = fs
+    ..plain = plain
     ..hidden = hidden
     ..locked = locked;
   @override
@@ -248,6 +252,7 @@ class Plot extends Obj {
     if (border != null) j['bd'] = border;
     if (circleColor != null) j['cc'] = circleColor;
     if (fs != 1) j['fs'] = fs;
+    if (plain) j['pl'] = true;
     return j;
   }
 }
