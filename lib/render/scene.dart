@@ -430,7 +430,7 @@ void _plotLabels(Canvas c, Plot p, Vp v, Pal pal, double ts, bool showArea, bool
       final mp = mid(a, q);
       var n = (q - a).unit.perp;
       if (n.dot(mp - cen) < 0) n = -n;
-      final pos = v.w2s(mp) - Offset(n.x, n.y) * (fs0 * .55 * ts + 3 * ts);
+      final pos = v.w2s(mp) - Offset(n.x, n.y) * (fs0 * .40 * ts + .5 * ts);
       drawText(c, p.edgeText(i), pos, fs0 * .75 * ts, pal.dim, rad: readableAngle(q - a));
     }
   }
