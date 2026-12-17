@@ -89,7 +89,6 @@ String exportSvg(Project pr, Pal pal) {
     if (!pr.live(p)) continue;
     final b = p.bounds;
     final wpx = b.w / u, hpx = b.h / u;
-    if (wpx < 18 || hpx < 14) continue;
     final ctr = areaCentroid(p.pts);
     final fs0 = (12.0 * p.fs).clamp(8.0, 22.0);
     final numSz = fs0 * 1.15 * u;
@@ -111,11 +110,11 @@ String exportSvg(Project pr, Pal pal) {
     text(p.no, cc, numSz, pal.text, bold: true);
     if (showAreaNow) text(p.areaText, P(ctr.x, cc.y + r + gap + areaH / 2), areaSz, pal.text);
     }
-    if (pr.showEdges && wpx > 70 && hpx > 50) {
+    {
       final cen = vcenter(p.pts);
       for (int i = 0; i < p.pts.length; i++) {
         final a = p.pts[i], q = p.pts[(i + 1) % p.pts.length];
-        if (a.distTo(q) / u < 46) continue;
+        if (a.distTo(q) / u < 12) continue;
         final mp = mid(a, q);
         var n = (q - a).unit.perp;
         if (n.dot(mp - cen) < 0) n = -n;
