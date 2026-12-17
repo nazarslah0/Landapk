@@ -102,12 +102,11 @@ FillResult fillBlock(Project pr, P tap,
 
   // نقاط حدود المنطقة
   final bx = <double>[], by = <double>[];
-  final stride = tail > 40000 ? tail ~/ 6000 : 1;
-  for (int i = 0; i < tail; i += 1) {
+  for (int i = 0; i < tail; i++) {
     final c = q[i];
     final x = c % n, y = c ~/ n;
     final edge = region[c - 1] == 0 || region[c + 1] == 0 || region[c - n] == 0 || region[c + n] == 0;
-    if (edge && (i % stride == 0)) {
+    if (edge) {
       bx.add(ox + (x + .5) * step);
       by.add(oy + (y + .5) * step);
     }
