@@ -164,6 +164,19 @@ void _plotProps(BuildContext context, AppState a, Plot p) {
                 const SizedBox(height: 4),
                 Text('الأرقام المعروضة فقط — لا تغيّر الأبعاد الحقيقية. الأبعاد الفعلية: ${fmtNum(p.area)} م²', style: Theme.of(c).textTheme.bodySmall),
                 const SizedBox(height: 12),
+                StatefulBuilder(
+                    builder: (c2, set) => SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('إظهار الدائرة ورقم القطعة'),
+                        value: !p.plain,
+                        onChanged: (v) {
+                          a.edit(() {
+                            p.plain = !v;
+                            if (v && p.no.isEmpty) p.no = a.pr.nextNo();
+                          });
+                          if (v && no.text.isEmpty) no.text = p.no;
+                          set(() {});
+                        })),
                 f('رقم القطعة', no),
                 f('المساحة المعروضة (م²)', area, num: true),
                 if (isRect) ...[

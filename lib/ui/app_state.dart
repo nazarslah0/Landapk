@@ -361,7 +361,10 @@ class AppState extends ChangeNotifier {
     switch (tool) {
       case 'poly': {
         if (draft.length < 3) return;
-        edit(() => sel = {pr.addPlot(draft).id});
+        edit(() {
+          final p = pr.addPlot(draft, no: '')..plain = true; // أرض مضلعة: بلا دائرة ورقم
+          sel = {p.id};
+        });
         break;
       }
       case 'line': {
