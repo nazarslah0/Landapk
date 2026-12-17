@@ -52,6 +52,8 @@ void showMoreTools(BuildContext context, AppState a) {
   _sheet(
       context,
       (c) => ListView(shrinkWrap: true, children: [
+            _item(c, Icons.format_color_fill, 'تعبئة بلوك بنقرة', a.startFill, sub: 'انقر داخل منطقة محاطة بشوارع فتُملأ بالقطع'),
+            _item(c, Icons.satellite_alt, 'الصورة الجوية (أقمار صناعية)', a.aerialDlg, sub: 'خلفية مثبتة بلا أسماء، ابنِ مخططك فوقها'),
             _item(c, Icons.crop_square, 'رسم قطعة بنقطتين', () => a.setTool('rect')),
             _item(c, Icons.grid_view, 'مولّد قطع (شبكة)', a.gridDlg),
             _item(c, Icons.pin_outlined, 'ترقيم القطع تلقائياً', a.renumber),

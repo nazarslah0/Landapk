@@ -4,6 +4,8 @@ import 'dart:convert';
 import 'dart:math' as m;
 import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
+import '../core/blockfill.dart';
+import '../core/geo.dart';
 import '../core/geom.dart';
 import '../core/legacy.dart';
 import '../core/model.dart';
@@ -11,6 +13,7 @@ import '../core/project.dart';
 import '../core/snap.dart';
 import '../core/snap_engine.dart';
 import '../core/stats.dart';
+import '../render/aerial.dart';
 import '../render/export.dart';
 import '../render/palette.dart';
 import '../render/scene.dart';
@@ -34,6 +37,7 @@ const kToolNames = {
   'calibrate': 'معايرة الصورة',
   'side': 'شارع على جهة',
   'corner': 'تعديل زاوية',
+  'fill': 'تعبئة بلوك',
 };
 
 class AppState extends ChangeNotifier {
@@ -41,6 +45,15 @@ class AppState extends ChangeNotifier {
   Vp vp = Vp(3, 0, 0);
   ui.Size canvas = ui.Size.zero;
   final ImgStore imgs = ImgStore();
+  final AerialStore aerial = AerialStore();
+  Timer? _aTimer;
+  AppState() {
+    aerial.onUpdate = () {
+      if (_aTimer?.isActive ?? false) return;
+      _aTimer = Timer(const Duration(milliseconds: 120), notifyListeners);
+    };
+    aerial.onError = (msg) => say(msg);
+  }
   Set<int> sel = {};
   String tool = 'select';
   List<P> draft = [];
@@ -221,6 +234,9 @@ class AppState extends ChangeNotifier {
   Future<void> onTap(ui.Offset s) async {
     if (imgEdit != null) return;
     switch (tool) {
+      case 'fill':
+        _fillAt(vp.s2w(s));
+        break;
       case 'select':
       case 'box': {
         if (_hitScaleHandle(s)) break;
@@ -711,6 +727,100 @@ class AppState extends ChangeNotifier {
   void rot90({bool ccw = true}) {
     if (sel.isEmpty) return;
     edit(() => pr.rotate90(sel, ccw: ccw));
+  }
+
+  // ---------------------------------------------------------------- تعبئة بلوك بنقرة
+  double fillW = 15, fillL = 20, fillMargin = 0;
+  String fillAlong = 'w';
+
+  Future<void> startFill() async {
+    final v = await ask?.call('تعبئة بلوك بالقطع', [
+      Fld.num('w', 'العرض (م)', fillW),
+      Fld.num('l', 'الطول (م)', fillL),
+      Fld.num('mg', 'تراجع عن حافة الشارع (م)', fillMargin),
+      const Fld.choice('al', 'اتجاه الصفوف', 'w', {
+        'w': 'العرض على امتداد البلوك الطويل',
+        'l': 'الطول على امتداد البلوك الطويل',
+      }),
+    ]);
+    if (v == null) return;
+    fillW = v['w'] as double;
+    fillL = v['l'] as double;
+    fillMargin = v['mg'] as double;
+    fillAlong = v['al'] as String;
+    draft = [];
+    tool = 'fill';
+    say('انقر داخل البلوك المحاط بشوارع');
+    notifyListeners();
+  }
+
+  void _fillAt(P at) {
+    final r = fillBlock(pr, at, w: fillW, l: fillL, margin: fillMargin, wAlongLong: fillAlong == 'w');
+    if (r.error != null) {
+      say(r.error!);
+      return;
+    }
+    if (r.plots.isEmpty) {
+      say('لا تتسع أي قطعة بهذه الأبعاد داخل البلوك');
+      return;
+    }
+    final ids = <int>{};
+    edit(() {
+      for (final pts in r.plots) {
+        ids.add(pr.addPlot(pts.map((e) => P(rd(e.x), rd(e.y))).toList()).id);
+      }
+      sel = ids;
+    });
+    say('أُضيفت ${ids.length} قطعة');
+    _warnOverlap(ids);
+  }
+
+  // ---------------------------------------------------------------- الصورة الجوية
+  Future<void> aerialDlg() async {
+    final g = pr.geo;
+    final cur = g == null ? '' : '${g.lat.toStringAsFixed(6)}, ${g.lng.toStringAsFixed(6)}';
+    final v = await ask?.call('الصورة الجوية (أقمار صناعية)', [
+      Fld.text('coord', 'الإحداثيات: انسخها من خرائط جوجل (24.7136, 46.6753). تُثبَّت عند مركز الشاشة الحالي', cur),
+      Fld.choice('pv', 'المصدر', g?.provider ?? 'google', {
+        'google': 'جوجل — أقمار صناعية بدون أسماء',
+        'esri': 'Esri — بديل مجاني',
+      }),
+      Fld.num('op', 'الشفافية % (100 = معتمة)', ((g?.opacity ?? 1) * 100).roundToDouble()),
+      const Fld.num('dx', 'إزاحة الصورة شرقاً (م) للضبط الدقيق', 0),
+      const Fld.num('dy', 'إزاحة الصورة شمالاً (م) للضبط الدقيق', 0),
+      Fld.choice('st', 'الحالة', 'on', {'on': 'مفعّلة ومثبتة', 'off': 'إخفاء', 'del': 'حذف الصورة الجوية'}),
+    ]);
+    if (v == null) return;
+    final st = v['st'] as String;
+    if (st == 'del') {
+      edit(() => pr.geo = null);
+      return;
+    }
+    final txt = (v['coord'] as String).trim();
+    final op = ((v['op'] as double) / 100).clamp(.05, 1.0).toDouble();
+    final dx = v['dx'] as double, dy = v['dy'] as double;
+    GeoRef? ng = g;
+    if (txt != cur) {
+      final ll = GeoRef.parse(txt);
+      if (ll == null) {
+        say('الإحداثيات غير صحيحة. الصيغة: 24.7136, 46.6753');
+        return;
+      }
+      final ctr = vp.s2w(ui.Offset(canvas.width / 2, canvas.height / 2));
+      ng = GeoRef(lat: ll.$1, lng: ll.$2, wx: rd(ctr.x), wy: rd(ctr.y));
+    }
+    if (ng == null) {
+      say('أدخل الإحداثيات أولاً');
+      return;
+    }
+    ng.provider = v['pv'] as String;
+    ng.opacity = op;
+    ng.on = st == 'on';
+    ng.wx += dx;
+    ng.wy -= dy;
+    aerial.retry();
+    edit(() => pr.geo = ng);
+    say(ng.on ? 'تم تثبيت الصورة الجوية، ابنِ فوقها' : 'أُخفيت الصورة الجوية');
   }
 
   // ---------------------------------------------------------------- إضافة قطعة بالأبعاد

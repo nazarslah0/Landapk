@@ -15,7 +15,7 @@ class ScenePainter extends CustomPainter {
 
   @override
   void paint(Canvas c, Size size) {
-    final so = SceneOpts(a.pal, sel: a.sel, imgEdit: a.imgEdit, paper: true, grid: true);
+    final so = SceneOpts(a.pal, sel: a.sel, imgEdit: a.imgEdit, paper: true, grid: true, aerial: a.aerial);
     drawScene(c, size, a.pr, a.vp, so, a.imgs);
     final pal = a.pal;
     final v = a.vp;
@@ -306,6 +306,7 @@ class _EditorPageState extends State<EditorPage> {
         height: 60,
         child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4), children: [
           act(Icons.add_box_outlined, 'قطعة', a.addPlotDlg),
+          act(Icons.format_color_fill, 'تعبئة', a.startFill),
           t('box', Icons.highlight_alt),
           t('poly', Icons.pentagon_outlined),
           t('road', Icons.edit_road),
