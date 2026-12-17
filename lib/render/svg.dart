@@ -118,7 +118,7 @@ String exportSvg(Project pr, Pal pal) {
         final mp = mid(a, q);
         var n = (q - a).unit.perp;
         if (n.dot(mp - cen) < 0) n = -n;
-        final pos = mp - n * (fs0 * .55 * u + 3 * u);
+        final pos = mp - n * (fs0 * .40 * u + .5 * u);
         text(p.edgeText(i), pos, fs0 * .75 * u, pal.dim, rotDeg: readableAngle(q - a) * r2d);
       }
     }
