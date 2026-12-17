@@ -1242,6 +1242,19 @@ class AppState extends ChangeNotifier {
 
   Future<void> export(String kind) async {
     if (busy) return;
+    double dpi = kMaxDpi;
+    if (kind == 'pdf' || kind == 'png') {
+      final v = await ask?.call(kind == 'pdf' ? 'جودة ملف PDF' : 'جودة الصورة', [
+        const Fld.choice('q', 'الدقة', 'max', {
+          'max': 'أعلى جودة (600 dpi) — أبطأ وأكبر حجماً',
+          'hi': 'عالية جداً (450 dpi)',
+          'mid': 'عالية (300 dpi) — مناسبة للطباعة',
+          'low': 'عادية (150 dpi) — سريعة وصغيرة',
+        }),
+      ]);
+      if (v == null) return;
+      dpi = const {'max': 600.0, 'hi': 450.0, 'mid': 300.0, 'low': 150.0}[v['q']] ?? kMaxDpi;
+    }
     busy = true;
     say('جارٍ التجهيز…');
     try {
@@ -1250,11 +1263,11 @@ class AppState extends ChangeNotifier {
       String note = '';
       switch (kind) {
         case 'pdf':
-          p = await IoService.save('$safeName.pdf', await exportPdf(pr, exportPal, imgs, progress: say));
+          p = await IoService.save('$safeName.pdf', await exportPdf(pr, exportPal, imgs, dpi: dpi, progress: say));
           note = ' • ${lastExportDpi.round()} dpi';
           break;
         case 'png':
-          p = await IoService.save('$safeName.png', await exportPng(pr, exportPal, imgs));
+          p = await IoService.save('$safeName.png', await exportPng(pr, exportPal, imgs, dpi: dpi, progress: say));
           note = ' • ${lastExportDpi.round()} dpi';
           break;
         case 'svg':
