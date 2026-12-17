@@ -1,6 +1,7 @@
 // المشروع: الطبقات والكائنات والعمليات الهندسية (نقل، تدوير، رصيف، شارع، زوايا...) + التراجع.
 import 'dart:convert';
 import 'dart:math' as m;
+import 'geo.dart';
 import 'geom.dart';
 import 'model.dart';
 
@@ -81,6 +82,7 @@ class Project {
   bool printBW = false;
   bool streetNames = true;
   bool stickRoad = true;
+  GeoRef? geo; // الصورة الجوية المثبتة
   bool showArea = true; // إظهار المساحة داخل القطعة
   bool showEdges = true; // إظهار أطوال الأضلاع
   bool showPaper = true;
@@ -167,6 +169,7 @@ class Project {
       'pal': pal,
       'snap': snapCfg,
       'opt': {'bw': printBW, 'sn': streetNames, 'st': stickRoad, 'paper': showPaper, 'sa': showArea, 'se': showEdges},
+      if (geo != null) 'geo': geo!.toJson(),
       if (withImages) 'images': {for (final k in used) if (images[k] != null) k: images[k]},
     };
   }
@@ -198,6 +201,8 @@ class Project {
       showArea = o['sa'] != false;
       showEdges = o['se'] != false;
     }
+    final gj = j['geo'];
+    geo = gj is Map ? GeoRef.fromJson(Map<String, dynamic>.from(gj)) : null;
     if (j['images'] is Map) (j['images'] as Map).forEach((k, v) => images[k.toString()] = v.toString());
   }
 
