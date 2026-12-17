@@ -284,10 +284,39 @@ void drawScene(Canvas c, Size size, Project pr, Vp v, SceneOpts so, ImgStore img
     final sh = scaleHandles(pr, so.sel, v);
     if (sh != null) {
       c.drawRect(sh.box, Paint()..style = PaintingStyle.stroke..color = pal.sel.withValues(alpha: .7)..strokeWidth = 1.2);
-      for (final h in sh.handles) {
-        c.drawCircle(h, 10, Paint()..color = pal.sel);
-        c.drawCircle(h, 10, Paint()..style = PaintingStyle.stroke..color = pal.paper..strokeWidth = 2);
-        c.drawCircle(h, 3, Paint()..color = pal.paper);
+      final fillP = Paint()..color = pal.sel;
+      final edgeP = Paint()..style = PaintingStyle.stroke..color = pal.paper..strokeWidth = 2;
+      for (int i = 0; i < sh.handles.length; i++) {
+        final h = sh.handles[i];
+        if (h == null) continue;
+        if (i < 4) {
+          c.drawCircle(h, 10, fillP);
+          c.drawCircle(h, 10, edgeP);
+          c.drawCircle(h, 3, Paint()..color = pal.paper);
+        } else if (i != 6) {
+          // مقبض حافة: شريط عمودي (العرض: 4 و7) أو أفقي (الطول: 5 و8)
+          final horiz = i == 4 || i == 7;
+          final rr = RRect.fromRectAndRadius(
+              Rect.fromCenter(center: h, width: horiz ? 9 : 24, height: horiz ? 24 : 9), const Radius.circular(4.5));
+          c.drawRRect(rr, fillP);
+          c.drawRRect(rr, edgeP);
+        } else {
+          // زر التدوير: دائرة بسهم دائري
+          c.drawLine(Offset(sh.box.left - 18, sh.box.top - 18), h, Paint()..color = pal.sel.withValues(alpha: .6)..strokeWidth = 1.2);
+          c.drawCircle(h, 13, fillP);
+          c.drawCircle(h, 13, edgeP);
+          final wp = Paint()..style = PaintingStyle.stroke..color = pal.paper..strokeWidth = 2;
+          c.drawArc(Rect.fromCircle(center: h, radius: 6), -0.6, 4.6, false, wp);
+          final ea = -0.6 + 4.6;
+          final endP = h + Offset(m.cos(ea), m.sin(ea)) * 6;
+          final tan = Offset(-m.sin(ea), m.cos(ea)), nor = Offset(m.cos(ea), m.sin(ea));
+          final path = Path()
+            ..moveTo(endP.dx + tan.dx * 5, endP.dy + tan.dy * 5)
+            ..lineTo(endP.dx + nor.dx * 3.5, endP.dy + nor.dy * 3.5)
+            ..lineTo(endP.dx - nor.dx * 3.5, endP.dy - nor.dy * 3.5)
+            ..close();
+          c.drawPath(path, Paint()..color = pal.paper);
+        }
       }
     }
   }
@@ -469,12 +498,21 @@ void drawPaper(Canvas c, Project pr, Vp v, Pal pal, SceneOpts so) {
   }
 }
 
-/// مقابض التحجيم: إطار المحدد على الشاشة + أماكن المقابض (خارج الزوايا) + الزوايا العالمية.
+/// مقابض المحدد (8 نقاط تحجيم + تدوير): 0..3 زوايا (متناسب) tl,tr,br,bl — 4 يمين و7 يسار (العرض فقط) —
+/// 5 أسفل و8 أعلى (الطول فقط) — 6 زر التدوير. قد يكون بعضها null إن كان المحدد صغيراً.
 class ScaleHandles {
   final Rect box;
-  final List<Offset> handles; // tl, tr, br, bl
-  final List<P> corners; // نفس الترتيب بالمتر
+  final List<Offset?> handles;
+  final List<P> corners; // tl,tr,br,bl بالمتر
   ScaleHandles(this.box, this.handles, this.corners);
+
+  int? hit(Offset s, [double r = 20]) {
+    for (int i = handles.length - 1; i >= 0; i--) {
+      final h = handles[i];
+      if (h != null && (h - s).distance < r) return i;
+    }
+    return null;
+  }
 }
 
 ScaleHandles? scaleHandles(Project pr, Set<int> sel, Vp v) {
@@ -487,11 +525,16 @@ ScaleHandles? scaleHandles(Project pr, Set<int> sel, Vp v) {
   final a = v.w2s(P(b.x0, b.y0)), d = v.w2s(P(b.x1, b.y1));
   final box = Rect.fromPoints(a, d);
   const g = 18.0;
-  final hs = [
+  final hs = <Offset?>[
     Offset(box.left - g, box.top - g),
     Offset(box.right + g, box.top - g),
     Offset(box.right + g, box.bottom + g),
     Offset(box.left - g, box.bottom + g),
+    box.height >= 44 ? Offset(box.right + g, box.center.dy) : null,
+    box.width >= 44 ? Offset(box.center.dx, box.bottom + g) : null,
+    Offset(box.left - g, box.top - g - 40), // زر التدوير فوق الزاوية العليا اليسرى
+    box.height >= 44 ? Offset(box.left - g, box.center.dy) : null, // 7: منتصف اليسار (العرض)
+    box.width >= 44 ? Offset(box.center.dx, box.top - g) : null, // 8: منتصف الأعلى (الطول)
   ];
   return ScaleHandles(box, hs, [P(b.x0, b.y0), P(b.x1, b.y0), P(b.x1, b.y1), P(b.x0, b.y1)]);
 }
