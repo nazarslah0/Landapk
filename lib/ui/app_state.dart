@@ -403,11 +403,10 @@ class AppState extends ChangeNotifier {
     if ((tool != 'select' && tool != 'box') || sel.isEmpty) return 'pan';
     final sh = scaleHandles(pr, sel, vp);
     if (sh != null) {
-      for (int i = 0; i < 4; i++) {
-        if ((sh.handles[i] - s).distance < 20) {
-          _scaleCorner = i;
-          return 'scale';
-        }
+      final hi = sh.hit(s);
+      if (hi != null) {
+        _scaleCorner = hi;
+        return hi == 6 ? 'rotate' : 'scale';
       }
     }
     final w = vp.s2w(s);
@@ -441,13 +440,14 @@ class AppState extends ChangeNotifier {
   int _scaleCorner = 0;
   P? _scaleAnchor;
   double _scaleStart = 1;
+  P _grabW = const P(0, 0);
   Map<Block, double> _blk0 = {};
 
   bool _hitScaleHandle(ui.Offset s) {
     if (sel.isEmpty) return false;
     final sh = scaleHandles(pr, sel, vp);
     if (sh == null) return false;
-    return sh.handles.any((h) => (h - s).distance < 20);
+    return sh.hit(s) != null;
   }
 
   void dragBegin(String kind, ui.Offset s) {
@@ -462,7 +462,7 @@ class AppState extends ChangeNotifier {
       _orig = {for (final id in ids) id: pr.byId(id)!.clone()};
       _f0 = SnapEngine.featuresOf(pr, ids);
       _eng = SnapEngine.build(pr, snapS, vp.k, ids);
-    } else if (kind == 'scale') {
+    } else if (kind == 'scale' || kind == 'rotate') {
       final sh = scaleHandles(pr, sel, vp);
       if (sh != null) {
         final ids = sel.where((id) {
@@ -470,8 +470,29 @@ class AppState extends ChangeNotifier {
           return o != null && o is! ImageObj && pr.free(o);
         }).toSet();
         _orig = {for (final id in ids) id: pr.byId(id)!.clone()};
-        _scaleAnchor = sh.corners[(_scaleCorner + 2) % 4];
-        _scaleStart = m.max(sh.corners[_scaleCorner].distTo(_scaleAnchor!), 1e-6);
+        // تثبيت الأطوال والمساحة المعروضة كي لا تتغير مع التحجيم
+        for (final o in _orig.values) {
+          if (o is Plot) o.freezeLabels();
+        }
+        final c0 = sh.corners[0], c2 = sh.corners[2];
+        _grabW = vp.s2w(s);
+        if (kind == 'rotate') {
+          _scaleAnchor = P((c0.x + c2.x) / 2, (c0.y + c2.y) / 2);
+          _scaleStart = 1;
+        } else if (_scaleCorner < 4) {
+          _scaleAnchor = sh.corners[(_scaleCorner + 2) % 4];
+          _scaleStart = m.max(_grabW.distTo(_scaleAnchor!), 1e-6);
+        } else if (_scaleCorner == 4 || _scaleCorner == 7) {
+          // العرض فقط: المرساة هي الحافة المقابلة (يسار للمقبض الأيمن، يمين للأيسر)
+          _scaleAnchor = P(_scaleCorner == 4 ? c0.x : c2.x, (c0.y + c2.y) / 2);
+          final d = _grabW.x - _scaleAnchor!.x;
+          _scaleStart = d.abs() < 1e-6 ? 1e-6 : d;
+        } else {
+          // الطول فقط: المرساة هي الحافة المقابلة (أعلى للمقبض السفلي، أسفل للعلوي)
+          _scaleAnchor = P((c0.x + c2.x) / 2, _scaleCorner == 5 ? c0.y : c2.y);
+          final d = _grabW.y - _scaleAnchor!.y;
+          _scaleStart = d.abs() < 1e-6 ? 1e-6 : d;
+        }
         _blk0 = {
           for (final b in pr.blocks)
             if (b.ids.isNotEmpty && b.ids.every(ids.contains)) b: b.w
@@ -519,20 +540,40 @@ class AppState extends ChangeNotifier {
       snapK = r.kind;
       _snappedEnd = r.kind != SnapKind.none && r.kind != SnapKind.grid;
       notifyListeners();
-    } else if (kind == 'scale' && _scaleAnchor != null && _orig.isNotEmpty) {
+    } else if ((kind == 'scale' || kind == 'rotate') && _scaleAnchor != null && _orig.isNotEmpty) {
       if (!_dragMoved) {
         pr.pushUndo();
         _dragMoved = true;
       }
-      final k = (w.distTo(_scaleAnchor!) / _scaleStart).clamp(.05, 60.0).toDouble();
+      final a = _scaleAnchor!;
+      Xf xf;
+      double uni = 1;
+      if (kind == 'rotate') {
+        var deg = (m.atan2(w.y - a.y, w.x - a.x) - m.atan2(_grabW.y - a.y, _grabW.x - a.x)) * r2d;
+        deg = ((deg % 360) + 540) % 360 - 180;
+        final sn = (deg / 15).round() * 15.0;
+        if ((deg - sn).abs() < 2.5) deg = sn; // التصاق كل 15°
+        xf = Xf.rotate(deg, a);
+        toast = '${deg.round()}°';
+      } else if (_scaleCorner < 4) {
+        uni = (w.distTo(a) / _scaleStart).clamp(.05, 60.0).toDouble();
+        xf = Xf.scale(uni, a);
+        toast = '×${fmtNum(uni, 2)}';
+      } else if (_scaleCorner == 4 || _scaleCorner == 7) {
+        final kx = ((w.x - a.x) / _scaleStart).clamp(.05, 60.0).toDouble();
+        xf = Xf(kx, 0, 0, 1, a.x * (1 - kx), 0);
+        toast = 'العرض ×${fmtNum(kx, 2)}';
+      } else {
+        final ky = ((w.y - a.y) / _scaleStart).clamp(.05, 60.0).toDouble();
+        xf = Xf(1, 0, 0, ky, 0, a.y * (1 - ky));
+        toast = 'الطول ×${fmtNum(ky, 2)}';
+      }
       for (final e in _orig.entries) {
         final c = e.value.clone();
-        if (c is Plot) c.clearLabels();
-        c.apply(Xf.scale(k, _scaleAnchor!));
+        c.apply(xf);
         _setObj(c);
       }
-      _blk0.forEach((b, w0) => b.w = rd(w0 * k));
-      toast = '×${fmtNum(k, 2)}';
+      if (kind == 'scale' && _scaleCorner < 4) _blk0.forEach((b, w0) => b.w = rd(w0 * uni));
       notifyListeners();
     } else if (kind == 'vertex' && vertPlot != null && _eng != null) {
       final p = pr.byId(vertPlot!);
@@ -566,7 +607,7 @@ class AppState extends ChangeNotifier {
       }
       _warnOverlap(ids);
       changed();
-    } else if (kind == 'scale' && _dragMoved) {
+    } else if ((kind == 'scale' || kind == 'rotate') && _dragMoved) {
       for (final o in pr.objsOf(sel)) {
         _roundObj(o);
       }

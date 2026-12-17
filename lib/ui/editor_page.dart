@@ -129,7 +129,7 @@ class _EditorPageState extends State<EditorPage> {
     if (!_moved && (pos - _start).distance > 9) {
       _moved = true;
       final k0 = a.tool == 'box' && a.imgEdit == null ? a.dragKind(_start) : '';
-      if (a.tool == 'box' && a.imgEdit == null && k0 != 'move' && k0 != 'scale' && k0 != 'vertex') {
+      if (a.tool == 'box' && a.imgEdit == null && k0 != 'move' && k0 != 'scale' && k0 != 'rotate' && k0 != 'vertex') {
         _kind = 'box';
         a.boxStart(_start);
       } else {
