@@ -6,6 +6,7 @@ import 'package:flutter/painting.dart';
 import '../core/geom.dart';
 import '../core/model.dart';
 import '../core/project.dart';
+import 'aerial.dart';
 import 'palette.dart';
 
 /// عرض: k بكسل لكل متر، (ox,oy) موضع نقطة الأصل بالبكسل.
@@ -95,7 +96,8 @@ class SceneOpts {
   int? imgEdit; // id صورة في وضع التحرير
   /// معامل تكبير الخطوط والنصوص (1 للشاشة، وdpi/160 للتصدير) كي تبقى النسب كما على الشاشة.
   double ts;
-  SceneOpts(this.pal, {this.grid = true, this.paper = true, this.forExport = false, this.ts = 1, Set<int>? sel, this.imgEdit}) : sel = sel ?? {};
+  AerialStore? aerial; // طبقة الصورة الجوية (للشاشة فقط)
+  SceneOpts(this.pal, {this.grid = true, this.paper = true, this.forExport = false, this.ts = 1, Set<int>? sel, this.imgEdit, this.aerial}) : sel = sel ?? {};
 }
 
 Path _poly(Vp v, List<P> pts, {bool close = true}) {
@@ -118,6 +120,7 @@ void drawScene(Canvas c, Size size, Project pr, Vp v, SceneOpts so, ImgStore img
     c.drawRect(Offset.zero & size, Paint()..color = pal.ws);
   }
   if (so.paper && pr.showPaper) drawPaper(c, pr, v, pal, so);
+  if (!so.forExport && so.aerial != null && pr.geo != null && pr.geo!.on) drawAerial(c, size, pr.geo!, v, so.aerial!);
   if (so.grid && !so.forExport) _grid(c, size, v, pal);
 
   final fill = Paint()..style = PaintingStyle.fill;
