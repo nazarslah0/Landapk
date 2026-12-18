@@ -2,6 +2,7 @@
 // ثم يقسّمها إلى (صفوف × أعمدة) بالتساوي بين زوايا البلوك الأربع (تقسيم ثنائي الخطية)،
 // فتلتصق الحواف الخارجية بحدود البلوك (حتى لو كان الشارع مائلاً) بلا فراغ وتتوزع القطع بالتساوي.
 // إن كان عدد الصفوف أو الأعمدة 0 يُحسب تلقائياً من الأبعاد w و l.
+// sidewalk: عرض الرصيف الذي يُترك فارغاً بين حافة كل شارع والقطع (بدونه تتمدد القطع فوق الرصيف فتكبر).
 import 'dart:math' as m;
 import 'dart:typed_data';
 import 'geom.dart';
@@ -94,6 +95,7 @@ FillResult fillBlock(Project pr, P tap,
     required int cols,
     int? count,
     double margin = 0,
+    double sidewalk = 0,
     bool wAlongLong = true,
     double window = 400,
     double step = .25,
@@ -116,7 +118,9 @@ FillResult fillBlock(Project pr, P tap,
   for (final o in pr.objs) {
     if (!pr.live(o)) continue;
     if (o is Road) {
-      poly(o.pts, o.closed, o.w / 2 + margin, o.w / 2 + margin);
+      // الرصيف يقع بين حافة الشارع والقطع: لذلك تبدأ القطع بعد (نصف العرض + الرصيف + التراجع)
+      final off = o.w / 2 + sidewalk + margin;
+      poly(o.pts, o.closed, off, off);
     } else if (o is Line) {
       poly(o.pts, o.closed, 0, .3);
     } else if (o is Plot && o.plain) {

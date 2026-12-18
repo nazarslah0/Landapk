@@ -26,6 +26,17 @@ class GeoRef {
   /// من عالم المخطط إلى ميركاتور.
   P toMerc(P w) => P(mx0 + (w.x - wx) / c, my0 - (w.y - wy) / c);
 
+  /// من (خط عرض، خط طول) إلى عالم المخطط.
+  P fromLatLng(double la, double ln) => toWorld(r * ln * m.pi / 180, r * m.log(m.tan(m.pi / 4 + la * m.pi / 360)));
+
+  /// من عالم المخطط إلى (خط عرض، خط طول).
+  (double, double) toLatLng(P w) {
+    final mc = toMerc(w);
+    final ln = mc.x / r * 180 / m.pi;
+    final la = (2 * m.atan(m.exp(mc.y / r)) - m.pi / 2) * 180 / m.pi;
+    return (la, ln);
+  }
+
   Map<String, dynamic> toJson() => {'lat': lat, 'lng': lng, 'wx': wx, 'wy': wy, 'op': opacity, 'pv': provider, 'on': on};
 
   factory GeoRef.fromJson(Map<String, dynamic> j) => GeoRef(
