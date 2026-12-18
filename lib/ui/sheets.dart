@@ -138,6 +138,35 @@ void _multiProps(BuildContext context, AppState a) {
                 }
               });
             }),
+            _item(c, Icons.edit_note, 'تعديل الأطوال والعرض والمساحة المعروضة للكل', () {
+              final plots = a.selObjs.whereType<Plot>().toList();
+              if (plots.isEmpty) return;
+              askForm(context, 'نصوص ${plots.length} قطعة', [
+                const Fld.text('w', 'العرض المعروض (م) — يُطبَّق على الضلعين الأفقيين'),
+                const Fld.text('l', 'الطول المعروض (م) — يُطبَّق على الضلعين الرأسيين'),
+                const Fld.text('a', 'المساحة المعروضة (م²)'),
+              ]).then((v) {
+                if (v == null) return;
+                String clean(String s) => s.replaceAll('م²', '').replaceAll('م', '').trim();
+                final w = clean(v['w'] as String), l = clean(v['l'] as String), ar = clean(v['a'] as String);
+                if (w.isEmpty && l.isEmpty && ar.isEmpty) return;
+                a.edit(() {
+                  for (final p in plots) {
+                    if (ar.isNotEmpty) p.lab['a'] = '$arم²';
+                    if (p.pts.length == 4) {
+                      if (w.isNotEmpty) {
+                        p.lab['e0'] = '$wم';
+                        p.lab['e2'] = '$wم';
+                      }
+                      if (l.isNotEmpty) {
+                        p.lab['e1'] = '$lم';
+                        p.lab['e3'] = '$lم';
+                      }
+                    }
+                  }
+                });
+              });
+            }),
             _item(c, Icons.refresh, 'إعادة الأرقام المعروضة للقيم الفعلية', () => a.edit(() {
                   for (final o in a.selObjs.whereType<Plot>()) {
                     o.clearLabels();
