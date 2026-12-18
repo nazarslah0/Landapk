@@ -731,21 +731,28 @@ class AppState extends ChangeNotifier {
 
   // ---------------------------------------------------------------- تعبئة بلوك بنقرة
   double fillW = 15, fillL = 20, fillMargin = 0;
+  int fillRows = 2, fillCols = 5, fillCount = 0;
   String fillAlong = 'w';
 
   Future<void> startFill() async {
     final v = await ask?.call('تعبئة بلوك بالقطع', [
       Fld.num('w', 'العرض (م)', fillW),
       Fld.num('l', 'الطول (م)', fillL),
+      Fld.num('r', 'عدد الصفوف', fillRows.toDouble()),
+      Fld.num('c', 'عدد الأعمدة', fillCols.toDouble()),
+      Fld.num('n', 'عدد القطع (0 = الكل: صفوف × أعمدة)', fillCount.toDouble()),
       Fld.num('mg', 'تراجع عن حافة الشارع (م)', fillMargin),
-      const Fld.choice('al', 'اتجاه الصفوف', 'w', {
-        'w': 'العرض على امتداد البلوك الطويل',
-        'l': 'الطول على امتداد البلوك الطويل',
+      const Fld.choice('al', 'اتجاه الأعمدة', 'w', {
+        'w': 'الأعمدة على امتداد البلوك الطويل',
+        'l': 'الأعمدة على امتداد البلوك القصير',
       }),
     ]);
     if (v == null) return;
     fillW = v['w'] as double;
     fillL = v['l'] as double;
+    fillRows = (v['r'] as double).round().clamp(1, 200).toInt();
+    fillCols = (v['c'] as double).round().clamp(1, 200).toInt();
+    fillCount = (v['n'] as double).round().clamp(0, 5000).toInt();
     fillMargin = v['mg'] as double;
     fillAlong = v['al'] as String;
     draft = [];
@@ -755,13 +762,14 @@ class AppState extends ChangeNotifier {
   }
 
   void _fillAt(P at) {
-    final r = fillBlock(pr, at, w: fillW, l: fillL, margin: fillMargin, wAlongLong: fillAlong == 'w');
+    final r = fillBlock(pr, at,
+        w: fillW, l: fillL, rows: fillRows, cols: fillCols, count: fillCount, margin: fillMargin, wAlongLong: fillAlong == 'w');
     if (r.error != null) {
       say(r.error!);
       return;
     }
     if (r.plots.isEmpty) {
-      say('لا تتسع أي قطعة بهذه الأبعاد داخل البلوك');
+      say('لم تُضف أي قطعة');
       return;
     }
     final ids = <int>{};
@@ -771,8 +779,7 @@ class AppState extends ChangeNotifier {
       }
       sel = ids;
     });
-    say('أُضيفت ${ids.length} قطعة');
-    _warnOverlap(ids);
+    say('أُضيفت ${ids.length} قطعة ملتصقة بحدود البلوك');
   }
 
   // ---------------------------------------------------------------- الصورة الجوية
