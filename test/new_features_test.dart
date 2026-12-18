@@ -1,9 +1,11 @@
+import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:land_native/core/blockfill.dart';
 import 'package:land_native/core/geo.dart';
 import 'package:land_native/core/geom.dart';
 import 'package:land_native/core/osm.dart';
 import 'package:land_native/core/project.dart';
+import 'package:land_native/core/roadtrace.dart';
 import 'package:land_native/core/stats.dart';
 
 void main() {
@@ -191,5 +193,48 @@ void main() {
     expect(rs.first.measured, true);
     expect(rs.first.pts.length, 2);
     expect(rs.first.pts[1].x, greaterThan(80)); // ≈ 93 م شرقاً
+  });
+
+  test('استخراج الشوارع من صورة: محور شارع أفقي وآخر عمودي', () {
+    const w = 160, h = 160;
+    final rgba = Uint8List(w * h * 4);
+    for (int i = 0; i < w * h; i++) {
+      rgba[i * 4] = 240;
+      rgba[i * 4 + 1] = 240;
+      rgba[i * 4 + 2] = 240;
+      rgba[i * 4 + 3] = 255;
+    }
+    void paint(int x0, int x1, int y0, int y1) {
+      for (int y = y0; y < y1; y++) {
+        for (int x = x0; x < x1; x++) {
+          final i = (y * w + x) * 4;
+          rgba[i] = 255;
+          rgba[i + 1] = 255;
+          rgba[i + 2] = 255;
+        }
+      }
+    }
+
+    paint(0, w, 30, 42); // أفقي، محوره y=36
+    paint(70, 82, 0, h); // عمودي، محوره x=76
+    final r = extractRoadPolylines({
+      'rgba': rgba, 'w': w, 'h': h, 'r': 255, 'g': 255, 'b': 255, 'tol': 6,
+      'close': 2, 'minLen': 20.0, 'spur': 10.0, 'simp': 1.0,
+    });
+    expect(r.isNotEmpty, true);
+    bool horiz = false, vert = false;
+    for (final f in r) {
+      double minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
+      for (int i = 0; i + 1 < f.length; i += 2) {
+        minX = f[i] < minX ? f[i] : minX;
+        maxX = f[i] > maxX ? f[i] : maxX;
+        minY = f[i + 1] < minY ? f[i + 1] : minY;
+        maxY = f[i + 1] > maxY ? f[i + 1] : maxY;
+      }
+      if (maxX - minX > 50 && maxY - minY < 3 && (minY - 36).abs() < 2.5) horiz = true;
+      if (maxY - minY > 50 && maxX - minX < 3 && (minX - 76).abs() < 2.5) vert = true;
+    }
+    expect(horiz, true);
+    expect(vert, true);
   });
 }
