@@ -11,12 +11,14 @@ import '../core/legacy.dart';
 import '../core/model.dart';
 import '../core/osm.dart';
 import '../core/project.dart';
+import '../core/roadtrace.dart';
 import '../core/snap.dart';
 import '../core/snap_engine.dart';
 import '../core/stats.dart';
 import '../render/aerial.dart';
 import '../render/export.dart';
 import '../render/palette.dart';
+import '../render/roadscan.dart';
 import '../render/scene.dart';
 import 'dialogs.dart';
 import 'io_service.dart';
@@ -40,6 +42,7 @@ const kToolNames = {
   'side': 'شارع على جهة',
   'corner': 'تعديل زاوية',
   'fill': 'تعبئة بلوك',
+  'scan': 'استخراج الشوارع',
 };
 
 class AppState extends ChangeNotifier {
@@ -210,6 +213,7 @@ class AppState extends ChangeNotifier {
     snapMark = null;
     boxSel = null;
     if (t != 'select') imgEdit = null;
+    if (t != 'scan') _scanRaster = null;
     if (t == 'side') say('اضغط قرب جهة البلوك المحدد');
     if (t == 'corner') say('اضغط قرب زاوية القطعة');
     notifyListeners();
@@ -238,6 +242,9 @@ class AppState extends ChangeNotifier {
     switch (tool) {
       case 'fill':
         _fillAt(vp.s2w(s));
+        break;
+      case 'scan':
+        await _scanAt(vp.s2w(s));
         break;
       case 'select':
       case 'box': {
@@ -798,6 +805,9 @@ class AppState extends ChangeNotifier {
       Fld.choice('pv', 'المصدر', g?.provider ?? 'google', {
         'google': 'جوجل — أقمار صناعية بدون أسماء',
         'esri': 'Esri — بديل مجاني',
+        'gmap': 'جوجل — خريطة شوارع',
+        'esrist': 'Esri — خريطة شوارع',
+        'osm': 'OpenStreetMap — خريطة شوارع',
       }),
       Fld.num('op', 'الشفافية % (100 = معتمة)', ((g?.opacity ?? 1) * 100).roundToDouble()),
       const Fld.num('dx', 'إزاحة الصورة شرقاً (م) للضبط الدقيق', 0),
@@ -876,6 +886,96 @@ class AppState extends ChangeNotifier {
       }
     } catch (e) {
       say('تعذّر تنزيل الشوارع، تأكد من الإنترنت');
+    } finally {
+      osmBusy = false;
+    }
+  }
+
+  // ---------------------------------------------------------------- استخراج الشوارع آلياً من خريطة الشوارع
+  double scanW = 12, scanMin = 20, scanSpur = 10;
+  int scanTol = 12;
+  Raster? _scanRaster;
+
+  Future<void> startScan() async {
+    final g = pr.geo;
+    if (g == null || !g.on) return say('ثبّت الصورة الجوية أولاً (القائمة ← الصورة الجوية)');
+    if (!const {'gmap', 'esrist', 'osm'}.contains(g.provider)) {
+      return say('غيّر المصدر إلى "خريطة شوارع" (جوجل أو Esri أو OSM) من نافذة الصورة الجوية');
+    }
+    if (canvas == ui.Size.zero || osmBusy) return;
+    final v = await ask?.call('استخراج الشوارع آلياً', [
+      Fld.num('w', 'عرض الشارع (م) — يُعطى لكل الشوارع المستخرجة وتعدّله بعدها', scanW),
+      Fld.num('tol', 'حساسية اللون (2–40): ارفعها إن تقطّع الشارع، اخفضها إن التصق بما حوله', scanTol.toDouble()),
+      Fld.num('min', 'أقل طول للشارع المستخرج (م)', scanMin),
+    ]);
+    if (v == null) return;
+    scanW = (v['w'] as double).clamp(1, 80).toDouble();
+    scanTol = (v['tol'] as double).round().clamp(2, 40).toInt();
+    scanMin = (v['min'] as double).clamp(3, 500).toDouble();
+    final a = vp.s2w(ui.Offset.zero), b = vp.s2w(ui.Offset(canvas.width, canvas.height));
+    osmBusy = true;
+    say('جارٍ تنزيل الخريطة...');
+    try {
+      _scanRaster = await buildRaster(aerial, g, a.x, a.y, b.x, b.y);
+    } catch (e) {
+      _scanRaster = null;
+    } finally {
+      osmBusy = false;
+    }
+    if (_scanRaster == null) {
+      say('تعذّر تنزيل الخريطة. قرّب الشاشة (أقل من 1.2 كم) وتأكد من الإنترنت');
+      return;
+    }
+    tool = 'scan';
+    draft = [];
+    say('انقر على لون الشارع (الأبيض مثلاً) ليُستخرج. كرّر مع لون آخر لفئة أخرى');
+    notifyListeners();
+  }
+
+  Future<void> _scanAt(P at) async {
+    final rs = _scanRaster, g = pr.geo;
+    if (rs == null || g == null || osmBusy) return;
+    final c = rs.colorAt(g, at);
+    if (c == null) return say('انقر داخل المنطقة التي نُزّلت');
+    osmBusy = true;
+    say('جارٍ استخراج الشوارع...');
+    try {
+      final wpp = rs.mpp * g.c; // أمتار المخطط لكل بكسل
+      final res = await compute(extractRoadPolylines, <String, dynamic>{
+        'rgba': rs.rgba,
+        'w': rs.w,
+        'h': rs.h,
+        'r': c.$1,
+        'g': c.$2,
+        'b': c.$3,
+        'tol': scanTol,
+        'close': 2,
+        'minLen': scanMin / wpp,
+        'spur': scanSpur / wpp,
+        'simp': m.max(1.0, 1.0 / wpp),
+      });
+      if (res.isEmpty) {
+        say('لم يُستخرج شيء. جرّب رفع الحساسية أو انقر على لون الشارع بدقة');
+      } else {
+        final ids = <int>{};
+        edit(() {
+          for (final f in res) {
+            final pts = <P>[];
+            for (int i = 0; i + 1 < f.length; i += 2) {
+              final p = rs.toWorld(g, f[i], f[i + 1]);
+              pts.add(P(rd(p.x), rd(p.y)));
+            }
+            if (pts.length < 2) continue;
+            final closed = pts.length > 3 && pts.first.distTo(pts.last) < 1e-6;
+            if (closed) pts.removeLast();
+            ids.add(pr.addRoad(pts, scanW, closed: closed).id);
+          }
+          sel = ids;
+        });
+        say('أُضيف ${ids.length} شارع بعرض ${scanW.toStringAsFixed(1)} م. عدّل العرض لاحقاً لكل شارع');
+      }
+    } catch (e) {
+      say('تعذّر استخراج الشوارع');
     } finally {
       osmBusy = false;
     }

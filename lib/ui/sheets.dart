@@ -55,6 +55,7 @@ void showMoreTools(BuildContext context, AppState a) {
             _item(c, Icons.format_color_fill, 'تعبئة بلوك بنقرة', a.startFill, sub: 'انقر داخل منطقة محاطة بشوارع فتُملأ بالقطع'),
             _item(c, Icons.satellite_alt, 'الصورة الجوية (أقمار صناعية)', a.aerialDlg, sub: 'خلفية مثبتة بلا أسماء، ابنِ مخططك فوقها'),
             _item(c, Icons.alt_route, 'استيراد الشوارع من خرائط الشوارع (OSM)', a.importStreets, sub: 'يرسم شوارع المنطقة الظاهرة بعرضها من الخريطة (يلزم تثبيت الصورة الجوية)'),
+            _item(c, Icons.auto_fix_high, 'استخراج الشوارع آلياً من خريطة الشوارع', a.startScan, sub: 'اختر مصدر "خريطة شوارع" ثم انقر على لون الشارع، وحدّد العرض يدوياً'),
             _item(c, Icons.crop_square, 'رسم قطعة بنقطتين', () => a.setTool('rect')),
             _item(c, Icons.grid_view, 'مولّد قطع (شبكة)', a.gridDlg),
             _item(c, Icons.pin_outlined, 'ترقيم القطع تلقائياً', a.renumber),
