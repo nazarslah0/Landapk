@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:land_native/core/blockfill.dart';
 import 'package:land_native/core/geo.dart';
 import 'package:land_native/core/geom.dart';
+import 'package:land_native/core/osm.dart';
 import 'package:land_native/core/project.dart';
 import 'package:land_native/core/stats.dart';
 
@@ -130,5 +131,65 @@ void main() {
     final p = g.toMerc(P(110, 20));
     expect(p.x - g.mx0, closeTo(100 / g.c, 1e-6));
     expect(GeoRef.parse('24.7136, 46.6753')!.$2, closeTo(46.6753, 1e-9));
+  });
+
+  test('تعبئة بلوك مع رصيف: القطع لا تتمدد فوق الرصيف', () {
+    final pr = Project();
+    pr.addRoad([P(0, 0), P(112, 0), P(112, 72), P(0, 72)], 12, closed: true);
+    final r = fillBlock(pr, P(56, 36), w: 15, l: 20, rows: 3, cols: 6, sidewalk: 3);
+    expect(r.error, isNull);
+    double minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
+    for (final p in r.plots) {
+      for (final u in p) {
+        minX = u.x < minX ? u.x : minX;
+        maxX = u.x > maxX ? u.x : maxX;
+        minY = u.y < minY ? u.y : minY;
+        maxY = u.y > maxY ? u.y : maxY;
+      }
+    }
+    expect(minX, closeTo(9, .01)); // 6 نصف الشارع + 3 رصيف
+    expect(maxX, closeTo(103, .01));
+    expect(minY, closeTo(9, .01));
+    expect(maxY, closeTo(63, .01));
+  });
+
+  test('ربط جغرافي: من الإحداثيات وإليها', () {
+    final g = GeoRef(lat: 33.3152, lng: 44.3661, wx: 0, wy: 0);
+    final p = g.fromLatLng(33.3152, 44.3661);
+    expect(p.x, closeTo(0, 1e-6));
+    expect(p.y, closeTo(0, 1e-6));
+    final q = g.fromLatLng(33.3162, 44.3671);
+    final b = g.toLatLng(q);
+    expect(b.$1, closeTo(33.3162, 1e-9));
+    expect(b.$2, closeTo(44.3671, 1e-9));
+    expect(q.y, lessThan(0)); // الشمال لأعلى (y سالب)
+  });
+
+  test('شوارع OSM: العرض من الوسوم أو حسب النوع', () {
+    expect(osmWidth({'highway': 'residential'}).$1, 8);
+    expect(osmWidth({'highway': 'residential'}).$2, false);
+    expect(osmWidth({'highway': 'primary', 'width': '24 m'}).$1, 24);
+    expect(osmWidth({'highway': 'primary', 'lanes': '4'}).$1, 14);
+    expect(osmWidth({'highway': 'primary', 'width': '24'}, fixed: 12).$1, 12);
+    final g = GeoRef(lat: 33.3152, lng: 44.3661, wx: 0, wy: 0);
+    final j = {
+      'elements': [
+        {
+          'type': 'way',
+          'tags': {'highway': 'residential', 'name': 'x', 'width': '10'},
+          'geometry': [
+            {'lat': 33.3152, 'lon': 44.3661},
+            {'lat': 33.3152, 'lon': 44.3671},
+          ],
+        },
+        {'type': 'way', 'tags': {'building': 'yes'}, 'geometry': []},
+      ],
+    };
+    final rs = osmRoadsFromJson(j, g);
+    expect(rs.length, 1);
+    expect(rs.first.w, 10);
+    expect(rs.first.measured, true);
+    expect(rs.first.pts.length, 2);
+    expect(rs.first.pts[1].x, greaterThan(80)); // ≈ 93 م شرقاً
   });
 }
