@@ -86,6 +86,35 @@ void main() {
     expect(r.plots.length, 10);
   });
 
+  test('بلوك مائل: توزيع متساوٍ بلا فراغ', () {
+    final pr = Project();
+    pr.addRoad([P(0, 0), P(120, 10)], 10);
+    pr.addRoad([P(120, 10), P(110, 80)], 10);
+    pr.addRoad([P(110, 80), P(0, 70)], 10);
+    pr.addRoad([P(0, 70), P(0, 0)], 10);
+    final r = fillBlock(pr, P(55, 40), w: 15, l: 20, rows: 3, cols: 5);
+    expect(r.error, isNull);
+    expect(r.plots.length, 15);
+    final areas = r.plots.map((p) {
+      double a = 0;
+      for (int i = 0; i < 4; i++) {
+        final u = p[i], v = p[(i + 1) % 4];
+        a += u.x * v.y - v.x * u.y;
+      }
+      return a.abs() / 2;
+    }).toList();
+    areas.sort();
+    expect(areas.last / areas.first, lessThan(1.1)); // متقاربة جداً
+  });
+
+  test('صفوف وأعمدة تلقائية من الأبعاد', () {
+    final pr = Project();
+    pr.addRoad([P(0, 0), P(112, 0), P(112, 72), P(0, 72)], 12, closed: true);
+    final r = fillBlock(pr, P(56, 36), w: 15, l: 20, rows: 0, cols: 0);
+    expect(r.error, isNull);
+    expect(r.plots.length, 21); // 100/15 ≈ 7 عموداً × 60/20 = 3 صفوف
+  });
+
   test('بلوك مفتوح يعيد خطأ', () {
     final pr = Project();
     pr.addRoad([P(0, 0), P(100, 0)], 12);
