@@ -9,6 +9,7 @@ import '../core/geo.dart';
 import '../core/geom.dart';
 import '../core/legacy.dart';
 import '../core/model.dart';
+import '../core/osm.dart';
 import '../core/project.dart';
 import '../core/snap.dart';
 import '../core/snap_engine.dart';
@@ -19,6 +20,7 @@ import '../render/palette.dart';
 import '../render/scene.dart';
 import 'dialogs.dart';
 import 'io_service.dart';
+import 'osm_service.dart';
 
 typedef AskFn = Future<Map<String, dynamic>?> Function(String title, List<Fld> fields);
 enum ImgDrag { none, move, corner }
@@ -730,7 +732,7 @@ class AppState extends ChangeNotifier {
   }
 
   // ---------------------------------------------------------------- تعبئة بلوك بنقرة
-  double fillW = 15, fillL = 20, fillMargin = 0;
+  double fillW = 15, fillL = 20, fillMargin = 0, fillSidewalk = 3;
   int fillRows = 2, fillCols = 5, fillCount = 0;
   String fillAlong = 'w';
 
@@ -741,7 +743,8 @@ class AppState extends ChangeNotifier {
       Fld.num('r', 'عدد الصفوف (0 = تلقائي من الطول)', fillRows.toDouble()),
       Fld.num('c', 'عدد الأعمدة (0 = تلقائي من العرض)', fillCols.toDouble()),
       Fld.num('n', 'عدد القطع (0 = الكل: صفوف × أعمدة)', fillCount.toDouble()),
-      Fld.num('mg', 'تراجع عن حافة الشارع (م)', fillMargin),
+      Fld.num('sw', 'عرض الرصيف (م) — يُترك فارغاً بين الشارع والقطع (0 = بلا رصيف)', fillSidewalk),
+      Fld.num('mg', 'تراجع إضافي عن حافة الشارع (م)', fillMargin),
       const Fld.choice('al', 'اتجاه الأعمدة', 'w', {
         'w': 'الأعمدة على امتداد البلوك الطويل',
         'l': 'الأعمدة على امتداد البلوك القصير',
@@ -753,6 +756,7 @@ class AppState extends ChangeNotifier {
     fillRows = (v['r'] as double).round().clamp(0, 200).toInt();
     fillCols = (v['c'] as double).round().clamp(0, 200).toInt();
     fillCount = (v['n'] as double).round().clamp(0, 5000).toInt();
+    fillSidewalk = (v['sw'] as double).clamp(0, 50).toDouble();
     fillMargin = v['mg'] as double;
     fillAlong = v['al'] as String;
     draft = [];
@@ -763,7 +767,7 @@ class AppState extends ChangeNotifier {
 
   void _fillAt(P at) {
     final r = fillBlock(pr, at,
-        w: fillW, l: fillL, rows: fillRows, cols: fillCols, count: fillCount, margin: fillMargin, wAlongLong: fillAlong == 'w');
+        w: fillW, l: fillL, rows: fillRows, cols: fillCols, count: fillCount, margin: fillMargin, sidewalk: fillSidewalk, wAlongLong: fillAlong == 'w');
     if (r.error != null) {
       say(r.error!);
       return;
@@ -777,9 +781,12 @@ class AppState extends ChangeNotifier {
       for (final pts in r.plots) {
         ids.add(pr.addPlot(pts.map((e) => P(rd(e.x), rd(e.y))).toList()).id);
       }
+      if (fillSidewalk > 0) pr.addSidewalk(ids, fillSidewalk);
       sel = ids;
     });
-    say('أُضيفت ${ids.length} قطعة بالتساوي وملتصقة بحدود البلوك');
+    say(fillSidewalk > 0
+        ? 'أُضيفت ${ids.length} قطعة مع رصيف ${fillSidewalk.toStringAsFixed(1)} م'
+        : 'أُضيفت ${ids.length} قطعة بالتساوي وملتصقة بحدود البلوك');
   }
 
   // ---------------------------------------------------------------- الصورة الجوية
@@ -828,6 +835,50 @@ class AppState extends ChangeNotifier {
     aerial.retry();
     edit(() => pr.geo = ng);
     say(ng.on ? 'تم تثبيت الصورة الجوية، ابنِ فوقها' : 'أُخفيت الصورة الجوية');
+  }
+
+  // ---------------------------------------------------------------- شوارع من خرائط الشوارع (OSM)
+  bool osmBusy = false;
+
+  Future<void> importStreets() async {
+    final g = pr.geo;
+    if (g == null) return say('ثبّت الصورة الجوية أولاً (القائمة ← الصورة الجوية) ليُعرف موقع المخطط على الأرض');
+    if (canvas == ui.Size.zero || osmBusy) return;
+    final v = await ask?.call('استيراد الشوارع من الخريطة', [
+      const Fld.num('fw', 'عرض موحّد لكل الشوارع (م) — 0 = من بيانات الخريطة أو حسب نوع الشارع', 0),
+      const Fld.check('svc', 'تضمين الشوارع الخدمية والضيقة', false),
+    ]);
+    if (v == null) return;
+    final a = vp.s2w(ui.Offset.zero), b = vp.s2w(ui.Offset(canvas.width, canvas.height));
+    final x0 = m.min(a.x, b.x), x1 = m.max(a.x, b.x), y0 = m.min(a.y, b.y), y1 = m.max(a.y, b.y);
+    if (m.max(x1 - x0, y1 - y0) > 2500) return say('المنطقة الظاهرة كبيرة. قرّب الشاشة إلى أقل من 2.5 كم');
+    const pad = 30.0;
+    final c1 = g.toLatLng(P(x0 - pad, y1 + pad)), c2 = g.toLatLng(P(x1 + pad, y0 - pad));
+    final q = osmQuery(m.min(c1.$1, c2.$1), m.min(c1.$2, c2.$2), m.max(c1.$1, c2.$1), m.max(c1.$2, c2.$2), service: v['svc'] == true);
+    osmBusy = true;
+    say('جارٍ تنزيل الشوارع...');
+    try {
+      final j = await fetchOverpass(q);
+      final roads = osmRoadsFromJson(j, g, fixedWidth: v['fw'] as double, x0: x0 - pad, y0: y0 - pad, x1: x1 + pad, y1: y1 + pad);
+      if (roads.isEmpty) {
+        say('لم يُعثر على شوارع في هذه المنطقة');
+      } else {
+        final ids = <int>{};
+        edit(() {
+          for (final r in roads) {
+            final pts = r.pts.map((e) => P(rd(e.x), rd(e.y))).toList();
+            ids.add(pr.addRoad(pts, rd(r.w), name: r.name, closed: r.closed).id);
+          }
+          sel = ids;
+        });
+        final est = roads.where((r) => !r.measured).length;
+        say('أُضيف ${roads.length} شارع، منها $est بعرض تقديري. عدّل العرض إن لزم ثم استخدم "تعبئة"');
+      }
+    } catch (e) {
+      say('تعذّر تنزيل الشوارع، تأكد من الإنترنت');
+    } finally {
+      osmBusy = false;
+    }
   }
 
   // ---------------------------------------------------------------- إضافة قطعة بالأبعاد
