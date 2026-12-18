@@ -1,6 +1,7 @@
 // تعبئة بلوك بنقرة: يكتشف المنطقة المغلقة حول نقطة النقر (بين الشوارع والخطوط وحدود الأراضي المضلعة)
-// ثم يقسّمها إلى (صفوف × أعمدة) قطعة بحيث تلتصق الحواف الخارجية بحدود البلوك بالضبط
-// (حتى لو كان الشارع مائلاً) فلا يبقى أي فراغ. القطع الوسطى بالأبعاد المطلوبة والزائد يُوزّع على قطع الأطراف.
+// ثم يقسّمها إلى (صفوف × أعمدة) بالتساوي بين زوايا البلوك الأربع (تقسيم ثنائي الخطية)،
+// فتلتصق الحواف الخارجية بحدود البلوك (حتى لو كان الشارع مائلاً) بلا فراغ وتتوزع القطع بالتساوي.
+// إن كان عدد الصفوف أو الأعمدة 0 يُحسب تلقائياً من الأبعاد w و l.
 import 'dart:math' as m;
 import 'dart:typed_data';
 import 'geom.dart';
@@ -86,23 +87,6 @@ P? _lineInt(P p1, P p2, P p3, P p4) {
   return P(p1.x + t * (p2.x - p1.x), p1.y + t * (p2.y - p1.y));
 }
 
-/// مواضع الخطوط الفاصلة الداخلية (1..n-1) بين a و b: الوسط بالمقاس s والزائد يذهب لقطع الأطراف.
-List<double> _axisLines(int n, double a, double b, double s) {
-  final out = List<double>.filled(n + 1, 0);
-  if (n <= 1) return out;
-  final dd = b - a;
-  var e = (dd - (n - 2) * s) / 2;
-  var step = s;
-  if (e < 0.2 * s) {
-    e = dd / n;
-    step = dd / n;
-  }
-  for (int i = 1; i < n; i++) {
-    out[i] = a + e + (i - 1) * step;
-  }
-  return out;
-}
-
 FillResult fillBlock(Project pr, P tap,
     {required double w,
     required double l,
@@ -115,8 +99,6 @@ FillResult fillBlock(Project pr, P tap,
     double step = .25,
     int maxPlots = 3000}) {
   if (w <= 0 || l <= 0) return FillResult.err('الطول والعرض يجب أن يكونا أكبر من صفر');
-  if (rows < 1 || cols < 1) return FillResult.err('عدد الصفوف والأعمدة يجب أن يكون 1 على الأقل');
-  if (rows * cols > maxPlots) return FillResult.err('عدد القطع كبير جداً (${rows * cols})');
   final n = (window / step).round();
   final ox = tap.x - window / 2, oy = tap.y - window / 2;
   final grid = Uint8List(n * n);
@@ -271,8 +253,6 @@ FillResult fillBlock(Project pr, P tap,
   }
   if (b0 - a0 <= 0.5 || d0 - c0 <= 0.5) return FillResult.err('شكل البلوك ضيق أو غير منتظم، تعذّر تقسيمه');
 
-  final xl = _axisLines(cols, a0, b0, w);
-  final yl = _axisLines(rows, c0, d0, l);
   final uc = (a0 + b0) / 2, vc = (c0 + d0) / 2;
   final uvx = cs, uvy = sn; // اتجاه u
   final vvx = -sn, vvy = cs; // اتجاه v
@@ -282,24 +262,6 @@ FillResult fillBlock(Project pr, P tap,
     return P(o.x + dx * sign * tt, o.y + dy * sign * tt);
   }
 
-  final vert = List.generate(cols + 1, (_) => List<P?>.filled(rows + 1, null));
-  for (int i = 1; i < cols; i++) {
-    for (int j = 1; j < rows; j++) {
-      vert[i][j] = world(xl[i], yl[j]);
-    }
-  }
-  for (int j = 1; j < rows; j++) {
-    final oL = cols >= 2 ? world(xl[1], yl[j]) : world(uc, yl[j]);
-    final oR = cols >= 2 ? world(xl[cols - 1], yl[j]) : world(uc, yl[j]);
-    vert[0][j] = cast(oL, uvx, uvy, -1);
-    vert[cols][j] = cast(oR, uvx, uvy, 1);
-  }
-  for (int i = 1; i < cols; i++) {
-    final oT = rows >= 2 ? world(xl[i], yl[1]) : world(xl[i], vc);
-    final oB = rows >= 2 ? world(xl[i], yl[rows - 1]) : world(xl[i], vc);
-    vert[i][0] = cast(oT, vvx, vvy, -1);
-    vert[i][rows] = cast(oB, vvx, vvy, 1);
-  }
   // خطوط الأضلاع الأربعة من نقطتين لكل ضلع
   final v1 = c0 + .25 * (d0 - c0), v2 = c0 + .75 * (d0 - c0);
   final u1 = a0 + .25 * (b0 - a0), u2 = a0 + .75 * (b0 - a0);
@@ -320,19 +282,27 @@ FillResult fillBlock(Project pr, P tap,
     return p;
   }
 
-  vert[0][0] = corner(lp, tp, world(a0, c0), world(umin, vmin));
-  vert[cols][0] = corner(rp, tp, world(b0, c0), world(umax, vmin));
-  vert[cols][rows] = corner(rp, bp, world(b0, d0), world(umax, vmax));
-  vert[0][rows] = corner(lp, bp, world(a0, d0), world(umin, vmax));
+  final tl = corner(lp, tp, world(a0, c0), world(umin, vmin));
+  final tr = corner(rp, tp, world(b0, c0), world(umax, vmin));
+  final br = corner(rp, bp, world(b0, d0), world(umax, vmax));
+  final bl = corner(lp, bp, world(a0, d0), world(umin, vmax));
 
-  for (final col in vert) {
-    if (col.any((e) => e == null)) return FillResult.err('تعذّر تحديد حدود البلوك');
-  }
-  final cnt = (count == null || count <= 0 || count > rows * cols) ? rows * cols : count;
+  double dist(P a, P b) => m.sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y));
+  var nc = cols, nr = rows;
+  if (nc < 1) nc = m.max(1, ((dist(tl, tr) + dist(bl, br)) / 2 / w).round());
+  if (nr < 1) nr = m.max(1, ((dist(tl, bl) + dist(tr, br)) / 2 / l).round());
+  if (nc * nr > maxPlots) return FillResult.err('عدد القطع كبير جداً (${nc * nr}). تحقق من الأبعاد');
+
+  // تقسيم متساوٍ بين الزوايا الأربع: حواف مستقيمة تلتصق بالحدود تماماً
+  P at(double s, double tt) => P(
+        (1 - s) * (1 - tt) * tl.x + s * (1 - tt) * tr.x + s * tt * br.x + (1 - s) * tt * bl.x,
+        (1 - s) * (1 - tt) * tl.y + s * (1 - tt) * tr.y + s * tt * br.y + (1 - s) * tt * bl.y,
+      );
+  final cnt = (count == null || count <= 0 || count > nr * nc) ? nr * nc : count;
   final out = <List<P>>[];
-  for (int j = 0; j < rows && out.length < cnt; j++) {
-    for (int i = 0; i < cols && out.length < cnt; i++) {
-      out.add([vert[i][j]!, vert[i + 1][j]!, vert[i + 1][j + 1]!, vert[i][j + 1]!]);
+  for (int j = 0; j < nr && out.length < cnt; j++) {
+    for (int i = 0; i < nc && out.length < cnt; i++) {
+      out.add([at(i / nc, j / nr), at((i + 1) / nc, j / nr), at((i + 1) / nc, (j + 1) / nr), at(i / nc, (j + 1) / nr)]);
     }
   }
   return FillResult(out, uDeg);
