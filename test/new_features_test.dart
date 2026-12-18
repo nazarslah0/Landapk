@@ -53,19 +53,43 @@ void main() {
     expect(q.showEdges, false);
   });
 
-  test('تعبئة بلوك بنقرة بين شوارع', () {
+  test('تعبئة بلوك بنقرة: صفوف وأعمدة ملتصقة بالحدود', () {
     final pr = Project();
     pr.addRoad([P(0, 0), P(112, 0), P(112, 72), P(0, 72)], 12, closed: true);
-    final r = fillBlock(pr, P(56, 36), w: 15, l: 20);
+    final r = fillBlock(pr, P(56, 36), w: 15, l: 20, rows: 3, cols: 6);
     expect(r.error, isNull);
-    expect(r.plots.length, greaterThanOrEqualTo(15));
-    expect(r.plots.length, lessThanOrEqualTo(18));
+    expect(r.plots.length, 18);
+    double minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9, total = 0;
+    for (final p in r.plots) {
+      double a = 0;
+      for (int i = 0; i < 4; i++) {
+        final u = p[i], v = p[(i + 1) % 4];
+        a += u.x * v.y - v.x * u.y;
+        minX = u.x < minX ? u.x : minX;
+        maxX = u.x > maxX ? u.x : maxX;
+        minY = u.y < minY ? u.y : minY;
+        maxY = u.y > maxY ? u.y : maxY;
+      }
+      total += a.abs() / 2;
+    }
+    expect(minX, closeTo(6, .01));
+    expect(maxX, closeTo(106, .01));
+    expect(minY, closeTo(6, .01));
+    expect(maxY, closeTo(66, .01));
+    expect(total, closeTo(6000, 1)); // بلا أي فراغ
+  });
+
+  test('عدد القطع أقل من الصفوف×الأعمدة', () {
+    final pr = Project();
+    pr.addRoad([P(0, 0), P(112, 0), P(112, 72), P(0, 72)], 12, closed: true);
+    final r = fillBlock(pr, P(56, 36), w: 15, l: 20, rows: 3, cols: 6, count: 10);
+    expect(r.plots.length, 10);
   });
 
   test('بلوك مفتوح يعيد خطأ', () {
     final pr = Project();
     pr.addRoad([P(0, 0), P(100, 0)], 12);
-    final r = fillBlock(pr, P(50, 40), w: 15, l: 20);
+    final r = fillBlock(pr, P(50, 40), w: 15, l: 20, rows: 2, cols: 3);
     expect(r.error, isNotNull);
   });
 
