@@ -20,9 +20,23 @@ class AerialStore {
   void Function()? onUpdate;
   void Function(String)? onError;
 
-  static String url(String prov, int z, int x, int y) => prov == 'esri'
-      ? 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/$z/$y/$x'
-      : 'https://mt1.google.com/vt/lyrs=s&x=$x&y=$y&z=$z';
+  static String url(String prov, int z, int x, int y) {
+    switch (prov) {
+      case 'esri':
+        return 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/$z/$y/$x';
+      case 'esrist':
+        return 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/$z/$y/$x';
+      case 'gmap':
+        return 'https://mt1.google.com/vt/lyrs=m&x=$x&y=$y&z=$z';
+      case 'osm':
+        return 'https://tile.openstreetmap.org/$z/$x/$y.png';
+      default:
+        return 'https://mt1.google.com/vt/lyrs=s&x=$x&y=$y&z=$z';
+    }
+  }
+
+  /// أعلى مستوى تكبير تتوفر عنده مربعات المصدر (بعده تُكبَّر مربعات المستوى الأخير).
+  static int maxZoom(String prov) => prov == 'osm' ? 19 : (prov == 'esrist' ? 19 : 20);
 
   ui.Image? peek(String prov, int z, int x, int y) => _cache['$prov/$z/$x/$y'];
 
@@ -37,6 +51,21 @@ class AerialStore {
       _pump();
     }
     return null;
+  }
+
+  /// ينزّل مربعاً وينتظره (لاستخراج الشوارع). يعيد null عند الفشل.
+  Future<ui.Image?> fetchNow(String prov, int z, int x, int y) async {
+    final k = '$prov/$z/$x/$y';
+    if (_cache[k] != null) return _cache[k];
+    for (int i = 0; i < 100 && _pending.contains(k); i++) {
+      await Future.delayed(const Duration(milliseconds: 150));
+      if (_cache[k] != null) return _cache[k];
+    }
+    if (_cache[k] != null) return _cache[k];
+    _failed.remove(k);
+    _pending.add(k);
+    await _load(k);
+    return _cache[k];
   }
 
   void retry() {
@@ -62,7 +91,7 @@ class AerialStore {
         ..maxConnectionsPerHost = 8
         ..connectionTimeout = const Duration(seconds: 10));
       final req = await cl.getUrl(Uri.parse(url(p[0], int.parse(p[1]), int.parse(p[2]), int.parse(p[3])))).timeout(const Duration(seconds: 15));
-      req.headers.set('User-Agent', 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Mobile Safari/537.36');
+      req.headers.set('User-Agent', p[0] == 'osm' ? 'LandMap/1.0 (Flutter)' : 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Mobile Safari/537.36');
       final res = await req.close().timeout(const Duration(seconds: 20));
       if (res.statusCode != 200) throw HttpException('HTTP ${res.statusCode}');
       final b = BytesBuilder(copy: false);
@@ -97,7 +126,7 @@ void drawAerial(ui.Canvas c, ui.Size size, GeoRef g, Vp v, AerialStore st) {
   final nw = g.toMerc(P(m.min(a.x, b.x), m.min(a.y, b.y)));
   final se = g.toMerc(P(m.max(a.x, b.x), m.max(a.y, b.y)));
   final zf = m.log(156543.03392 * g.c * v.k) / m.ln2;
-  int z = zf.round().clamp(2, 20).toInt();
+  int z = zf.round().clamp(2, AerialStore.maxZoom(g.provider)).toInt();
   const half = GeoRef.half;
   int tx0 = 0, tx1 = 0, ty0 = 0, ty1 = 0;
   double tsz = 0;
