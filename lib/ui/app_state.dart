@@ -738,8 +738,8 @@ class AppState extends ChangeNotifier {
     final v = await ask?.call('تعبئة بلوك بالقطع', [
       Fld.num('w', 'العرض (م)', fillW),
       Fld.num('l', 'الطول (م)', fillL),
-      Fld.num('r', 'عدد الصفوف', fillRows.toDouble()),
-      Fld.num('c', 'عدد الأعمدة', fillCols.toDouble()),
+      Fld.num('r', 'عدد الصفوف (0 = تلقائي من الطول)', fillRows.toDouble()),
+      Fld.num('c', 'عدد الأعمدة (0 = تلقائي من العرض)', fillCols.toDouble()),
       Fld.num('n', 'عدد القطع (0 = الكل: صفوف × أعمدة)', fillCount.toDouble()),
       Fld.num('mg', 'تراجع عن حافة الشارع (م)', fillMargin),
       const Fld.choice('al', 'اتجاه الأعمدة', 'w', {
@@ -750,8 +750,8 @@ class AppState extends ChangeNotifier {
     if (v == null) return;
     fillW = v['w'] as double;
     fillL = v['l'] as double;
-    fillRows = (v['r'] as double).round().clamp(1, 200).toInt();
-    fillCols = (v['c'] as double).round().clamp(1, 200).toInt();
+    fillRows = (v['r'] as double).round().clamp(0, 200).toInt();
+    fillCols = (v['c'] as double).round().clamp(0, 200).toInt();
     fillCount = (v['n'] as double).round().clamp(0, 5000).toInt();
     fillMargin = v['mg'] as double;
     fillAlong = v['al'] as String;
@@ -779,7 +779,7 @@ class AppState extends ChangeNotifier {
       }
       sel = ids;
     });
-    say('أُضيفت ${ids.length} قطعة ملتصقة بحدود البلوك');
+    say('أُضيفت ${ids.length} قطعة بالتساوي وملتصقة بحدود البلوك');
   }
 
   // ---------------------------------------------------------------- الصورة الجوية
