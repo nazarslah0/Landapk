@@ -54,6 +54,7 @@ void showMoreTools(BuildContext context, AppState a) {
       (c) => ListView(shrinkWrap: true, children: [
             _item(c, Icons.format_color_fill, 'تعبئة بلوك بنقرة', a.startFill, sub: 'انقر داخل منطقة محاطة بشوارع فتُملأ بالقطع'),
             _item(c, Icons.satellite_alt, 'الصورة الجوية (أقمار صناعية)', a.aerialDlg, sub: 'خلفية مثبتة بلا أسماء، ابنِ مخططك فوقها'),
+            _item(c, Icons.grid_on, 'شوارع بين البلوكات (ملء كل فراغ)', a.buildGapRoads, sub: 'يبني شارعاً في كل فراغ بين البلوكات بعرض المسافة المتاحة ويضبط الأرصفة، دون تحريك البلوكات'),
             _item(c, Icons.alt_route, 'استيراد الشوارع من خرائط الشوارع (OSM)', a.importStreets, sub: 'يرسم شوارع المنطقة الظاهرة بعرضها من الخريطة (يلزم تثبيت الصورة الجوية)'),
             _item(c, Icons.auto_fix_high, 'استخراج الشوارع آلياً من خريطة الشوارع', a.startScan, sub: 'اختر مصدر "خريطة شوارع" ثم انقر على لون الشارع، وحدّد العرض يدوياً'),
             _item(c, Icons.crop_square, 'رسم قطعة بنقطتين', () => a.setTool('rect')),
@@ -109,7 +110,14 @@ void showProps(BuildContext context, AppState a) {
   if (objs.length == 1 && objs.first is Plot) {
     _plotProps(context, a, objs.first as Plot);
   } else if (objs.length == 1 && objs.first is Road) {
-    _roadProps(context, a, objs.first as Road);
+    final r = objs.first as Road;
+    _sheet(
+        context,
+        (c) => ListView(shrinkWrap: true, children: [
+              ListTile(title: Text(r.name.isEmpty ? 'شارع' : r.name)),
+              _item(c, Icons.tune, 'خصائص الشارع (العرض، الاسم، الخط الوسطي)', () => _roadProps(context, a, r)),
+              ..._colorItems(c, context, a),
+            ]));
   } else if (objs.length == 1 && objs.first is TextObj) {
     _textProps(context, a, objs.first as TextObj);
   } else {
@@ -117,29 +125,57 @@ void showProps(BuildContext context, AppState a) {
   }
 }
 
+/// ألوان التحديد: تعبئة القطع، دائرتها، حدودها، رصيف بلوكاتها، وألوان الشوارع المحددة.
+List<Widget> _colorItems(BuildContext c, BuildContext context, AppState a) {
+  final plots = a.selObjs.whereType<Plot>().toList();
+  final roads = a.selObjs.whereType<Road>().toList();
+  final ids = plots.map((e) => e.id).toSet();
+  final blocks = a.pr.blocks.where((b) => b.ids.any(ids.contains)).toList();
+  Future<void> pick(int? cur, void Function(int?) apply) async {
+    final col = await pickColor(context, current: cur);
+    if (col == null) return;
+    a.edit(() => apply(col == -1 ? null : col));
+  }
+
+  return [
+    if (plots.isNotEmpty) ...[
+      _item(c, Icons.format_color_fill, 'لون التعبئة', () => pick(plots.first.fill, (v) {
+            for (final o in plots) {
+              o.fill = v;
+            }
+          })),
+      _item(c, Icons.radio_button_unchecked, 'لون الدائرة', () => pick(plots.first.circleColor, (v) {
+            for (final o in plots) {
+              o.circleColor = v;
+            }
+          })),
+      _item(c, Icons.border_color, 'لون الحدود', () => pick(plots.first.border, (v) {
+            for (final o in plots) {
+              o.border = v;
+            }
+          })),
+    ],
+    if (blocks.isNotEmpty)
+      _item(c, Icons.border_outer, 'لون الرصيف', () => pick(blocks.first.color, (v) {
+            for (final b in blocks) {
+              b.color = v;
+            }
+          })),
+    if (roads.isNotEmpty)
+      _item(c, Icons.edit_road, 'لون الشارع', () => pick(roads.first.color, (v) {
+            for (final r in roads) {
+              r.color = v;
+            }
+          })),
+  ];
+}
+
 void _multiProps(BuildContext context, AppState a) {
   _sheet(
       context,
       (c) => ListView(shrinkWrap: true, children: [
             ListTile(title: Text('${a.sel.length} عناصر محددة')),
-            _item(c, Icons.format_color_fill, 'لون التعبئة', () async {
-              final col = await pickColor(context);
-              if (col == null) return;
-              a.edit(() {
-                for (final o in a.selObjs.whereType<Plot>()) {
-                  o.fill = col == -1 ? null : col;
-                }
-              });
-            }),
-            _item(c, Icons.border_color, 'لون الحدود', () async {
-              final col = await pickColor(context);
-              if (col == null) return;
-              a.edit(() {
-                for (final o in a.selObjs.whereType<Plot>()) {
-                  o.border = col == -1 ? null : col;
-                }
-              });
-            }),
+            ..._colorItems(c, context, a),
             _item(c, Icons.edit_note, 'تعديل الأطوال والعرض والمساحة المعروضة للكل', () {
               final plots = a.selObjs.whereType<Plot>().toList();
               if (plots.isEmpty) return;
@@ -235,6 +271,30 @@ void _plotProps(BuildContext context, AppState a, Plot p) {
                           },
                           icon: const Icon(Icons.border_color),
                           label: const Text('الحدود'))),
+                ]),
+                const SizedBox(height: 8),
+                Row(children: [
+                  Expanded(
+                      child: OutlinedButton.icon(
+                          onPressed: () async {
+                            final col = await pickColor(context, current: p.circleColor);
+                            if (col != null) a.edit(() => p.circleColor = col == -1 ? null : col);
+                          },
+                          icon: const Icon(Icons.radio_button_unchecked),
+                          label: const Text('الدائرة'))),
+                  if (a.pr.blockOf([p.id]) != null) ...[
+                    const SizedBox(width: 8),
+                    Expanded(
+                        child: OutlinedButton.icon(
+                            onPressed: () async {
+                              final b = a.pr.blockOf([p.id]);
+                              if (b == null) return;
+                              final col = await pickColor(context, current: b.color);
+                              if (col != null) a.edit(() => b.color = col == -1 ? null : col);
+                            },
+                            icon: const Icon(Icons.border_outer),
+                            label: const Text('الرصيف'))),
+                  ],
                 ]),
                 const SizedBox(height: 12),
                 Row(children: [

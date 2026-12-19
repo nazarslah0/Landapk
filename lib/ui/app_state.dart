@@ -8,6 +8,7 @@ import '../core/blockfill.dart';
 import '../core/geo.dart';
 import '../core/geom.dart';
 import '../core/legacy.dart';
+import '../core/gapstreets.dart';
 import '../core/model.dart';
 import '../core/osm.dart';
 import '../core/project.dart';
@@ -889,6 +890,41 @@ class AppState extends ChangeNotifier {
     } finally {
       osmBusy = false;
     }
+  }
+
+  // ---------------------------------------------------------------- شوارع بين البلوكات (تملأ كل فراغ)
+  double gapSw = 3, gapMinRoad = 3, gapMinGap = 2.5, gapOuter = 0;
+
+  Future<void> buildGapRoads() async {
+    final ids = pr.objs.whereType<Plot>().map((e) => e.id).toList();
+    if (ids.length < 2) return say('لا توجد بلوكات كافية');
+    final v = await ask?.call('شوارع بين البلوكات', [
+      Fld.num('sw', 'عرض الرصيف المطلوب (م) — يصغر تلقائياً في الفراغات الضيقة', gapSw),
+      Fld.num('mr', 'أقل عرض للشارع (م)', gapMinRoad),
+      Fld.num('mg', 'أقل فراغ يُعتبر شارعاً (م)', gapMinGap),
+      Fld.num('out', 'شارع خارجي حول كل البلوكات (م) — 0 = بلا', gapOuter),
+    ]);
+    if (v == null) return;
+    gapSw = (v['sw'] as double).clamp(0, 30).toDouble();
+    gapMinRoad = (v['mr'] as double).clamp(.5, 60).toDouble();
+    gapMinGap = (v['mg'] as double).clamp(.5, 60).toDouble();
+    gapOuter = (v['out'] as double).clamp(0, 200).toDouble();
+    final cl = pr.clusters(ids);
+    final hulls = cl.map((c) => convexHull(pr.plotCorners(c.ids))).toList();
+    final r = buildGapStreets(hulls, sidewalk: gapSw, minRoad: gapMinRoad, minGap: gapMinGap, outer: gapOuter);
+    if (r.error != null) return say(r.error!);
+    final newIds = <int>{};
+    edit(() {
+      for (final g in r.roads) {
+        newIds.add(pr.addRoad([P(rd(g.a.x), rd(g.a.y)), P(rd(g.b.x), rd(g.b.y))], rd(g.w)).id);
+      }
+      for (int k = 0; k < cl.length; k++) {
+        if (r.sidewalk[k] > .05) pr.addSidewalk(cl[k].ids, rd(r.sidewalk[k]));
+      }
+      sel = newIds;
+    });
+    final tight = r.roads.where((g) => g.gap < gapSw * 2 + gapMinRoad).length;
+    say('أُضيف ${r.roads.length} شارع بين البلوكات${tight > 0 ? '، منها $tight في فراغ ضيق بُني بأقصى ما يتسع' : ''}. البلوكات لم تتحرك');
   }
 
   // ---------------------------------------------------------------- استخراج الشوارع آلياً من خريطة الشوارع
