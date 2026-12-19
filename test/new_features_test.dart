@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:land_native/core/blockfill.dart';
 import 'package:land_native/core/geo.dart';
 import 'package:land_native/core/geom.dart';
+import 'package:land_native/core/sides.dart';
 import 'package:land_native/core/gapstreets.dart';
 import 'package:land_native/core/osm.dart';
 import 'package:land_native/core/project.dart';
@@ -275,5 +276,20 @@ void main() {
     for (final g in r.roads) {
       expect(g.w, lessThanOrEqualTo(g.gap + .01));
     }
+  });
+
+  test('تعديل أطوال الأضلاع الأربعة فعلياً', () {
+    final r = [P(0, 0), P(12, 0), P(12, 20), P(0, 20)];
+    final same = fitQuadSides(r, [12, 20, 12, 20])!;
+    expect(polyArea(same), closeTo(240, .01));
+    final q = fitQuadSides(r, [15, 20, 12, 20])!;
+    final ls = [for (int i = 0; i < 4; i++) q[i].distTo(q[(i + 1) % 4])];
+    expect(ls[0], closeTo(15, .001));
+    expect(ls[1], closeTo(20, .001));
+    expect(ls[2], closeTo(12, .001));
+    expect(ls[3], closeTo(20, .001));
+    expect(fitQuadSides(r, [12, 20, 40, 1]), isNull);
+    final e = resizeSideEnd(r, 0, 15);
+    expect(e[1].x, closeTo(15, 1e-9));
   });
 }
