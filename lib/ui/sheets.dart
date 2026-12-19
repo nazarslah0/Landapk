@@ -1,6 +1,7 @@
 // الأوراق السفلية: القائمة، الأدوات الإضافية، الطبقات، الخصائص، إعدادات الصفحة واللوحة.
 import 'package:flutter/material.dart';
 import '../core/geom.dart';
+import '../core/sides.dart';
 import '../core/model.dart';
 import '../core/project.dart';
 import '../render/palette.dart';
@@ -296,6 +297,14 @@ void _plotProps(BuildContext context, AppState a, Plot p) {
                             label: const Text('الرصيف'))),
                   ],
                 ]),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                    onPressed: () {
+                      Navigator.pop(c);
+                      _editSides(context, a, p);
+                    },
+                    icon: const Icon(Icons.straighten),
+                    label: const Text('تعديل أطوال الأضلاع فعلياً (تحريك الحدود)')),
                 const SizedBox(height: 12),
                 Row(children: [
                   TextButton(
@@ -338,6 +347,43 @@ void _plotProps(BuildContext context, AppState a, Plot p) {
               ]),
             ),
           ));
+}
+
+/// تعديل طول كل ضلع فعلياً: يحرّك الرؤوس فتتغير الأبعاد الحقيقية والمساحة.
+Future<void> _editSides(BuildContext context, AppState a, Plot p) async {
+  final n = p.pts.length;
+  final ctr = p.center;
+  String nm(int i) {
+    if (n != 4) return 'الضلع ${i + 1}';
+    final q = p.pts[i], r = p.pts[(i + 1) % n];
+    final dx = (q.x + r.x) / 2 - ctr.x, dy = (q.y + r.y) / 2 - ctr.y;
+    if (dy.abs() >= dx.abs()) return dy < 0 ? 'العلوي' : 'السفلي';
+    return dx > 0 ? 'الأيمن' : 'الأيسر';
+  }
+
+  double r2(double v) => double.parse(v.toStringAsFixed(2));
+  final v = await askForm(context, 'أطوال الأضلاع الفعلية', [
+    for (int i = 0; i < n; i++) Fld.num('s$i', 'الضلع ${nm(i)} (م)', r2(p.edgeLen(i))),
+  ]);
+  if (v == null) return;
+  final l = [for (int i = 0; i < n; i++) v['s$i'] as double];
+  if (l.any((e) => !(e > 0))) return a.say('الأطوال يجب أن تكون أكبر من صفر');
+  List<P>? res;
+  if (n == 4) {
+    res = fitQuadSides(p.pts, l);
+  } else {
+    res = List<P>.of(p.pts);
+    for (int i = 0; i < n; i++) {
+      if ((l[i] - p.edgeLen(i)).abs() > 0.005) res = resizeSideEnd(res!, i, l[i]);
+    }
+  }
+  if (res == null) return a.say('هذه الأطوال لا تكوّن شكلاً ممكناً، عدّل طولاً آخر');
+  final out = res.map((e) => P(rd(e.x), rd(e.y))).toList();
+  a.edit(() {
+    p.pts = out;
+    p.clearLabels();
+  });
+  a.say('تم تعديل الأضلاع، المساحة الآن ${fmtNum(p.area)} م²');
 }
 
 void _roadProps(BuildContext context, AppState a, Road r) {
