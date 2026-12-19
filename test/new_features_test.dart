@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:land_native/core/blockfill.dart';
 import 'package:land_native/core/geo.dart';
 import 'package:land_native/core/geom.dart';
+import 'package:land_native/core/gapstreets.dart';
 import 'package:land_native/core/osm.dart';
 import 'package:land_native/core/project.dart';
 import 'package:land_native/core/roadtrace.dart';
@@ -236,5 +237,43 @@ void main() {
     }
     expect(horiz, true);
     expect(vert, true);
+  });
+
+  List<P> rectP(double x0, double y0, double x1, double y1) => [P(x0, y0), P(x1, y0), P(x1, y1), P(x0, y1)];
+
+  test('شوارع بين البلوكات: فراغ 10م يصير شارع 4م + رصيفان 3م', () {
+    final r = buildGapStreets([rectP(0, 0, 50, 50), rectP(60, 0, 110, 50)]);
+    expect(r.error, isNull);
+    expect(r.roads.length, 1);
+    expect(r.roads.first.w, closeTo(4, .01));
+    expect(r.sidewalk[0], closeTo(3, .01));
+    expect(r.sidewalk[1], closeTo(3, .01));
+    expect((r.roads.first.a.x - 55).abs() < .01 && (r.roads.first.b.x - 55).abs() < .01, true);
+  });
+
+  test('شوارع بين البلوكات: فراغ ضيق 5م يُبنى بأقصى ما يتسع والرصيف يصغر', () {
+    final r = buildGapStreets([rectP(0, 0, 50, 50), rectP(55, 0, 105, 50)]);
+    expect(r.roads.length, 1);
+    expect(r.roads.first.w, closeTo(3, .01)); // الحد الأدنى للشارع
+    expect(r.sidewalk[0], closeTo(1, .01)); // (5-3)/2
+  });
+
+  test('شوارع بين البلوكات: مخطط بستة بلوكات يملأ كل الفراغات', () {
+    const k = 1 / 7.5;
+    List<P> b(double a, double c, double d, double e) => rectP(a * k, c * k, d * k, e * k);
+    final r = buildGapStreets([
+      b(80, 83, 802, 357),
+      b(859, 80, 1160, 987),
+      b(81, 430, 381, 1670),
+      b(445, 430, 815, 987),
+      b(449, 1059, 1164, 1333),
+      b(449, 1393, 1160, 1667),
+    ]);
+    expect(r.error, isNull);
+    expect(r.roads.length, greaterThanOrEqualTo(6));
+    // لا يتسع أي شارع أكثر من فراغه
+    for (final g in r.roads) {
+      expect(g.w, lessThanOrEqualTo(g.gap + .01));
+    }
   });
 }
