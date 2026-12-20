@@ -6,7 +6,6 @@ import 'package:flutter/painting.dart';
 import '../core/geom.dart';
 import '../core/model.dart';
 import '../core/project.dart';
-import 'aerial.dart';
 import 'palette.dart';
 
 /// عرض: k بكسل لكل متر، (ox,oy) موضع نقطة الأصل بالبكسل.
@@ -96,8 +95,7 @@ class SceneOpts {
   int? imgEdit; // id صورة في وضع التحرير
   /// معامل تكبير الخطوط والنصوص (1 للشاشة، وdpi/160 للتصدير) كي تبقى النسب كما على الشاشة.
   double ts;
-  AerialStore? aerial; // طبقة الصورة الجوية (للشاشة فقط)
-  SceneOpts(this.pal, {this.grid = true, this.paper = true, this.forExport = false, this.ts = 1, Set<int>? sel, this.imgEdit, this.aerial}) : sel = sel ?? {};
+  SceneOpts(this.pal, {this.grid = true, this.paper = true, this.forExport = false, this.ts = 1, Set<int>? sel, this.imgEdit}) : sel = sel ?? {};
 }
 
 Path _poly(Vp v, List<P> pts, {bool close = true}) {
@@ -120,7 +118,6 @@ void drawScene(Canvas c, Size size, Project pr, Vp v, SceneOpts so, ImgStore img
     c.drawRect(Offset.zero & size, Paint()..color = pal.ws);
   }
   if (so.paper && pr.showPaper) drawPaper(c, pr, v, pal, so);
-  if (!so.forExport && so.aerial != null && pr.geo != null && pr.geo!.on) drawAerial(c, size, pr.geo!, v, so.aerial!);
   if (so.grid && !so.forExport) _grid(c, size, v, pal);
 
   final fill = Paint()..style = PaintingStyle.fill;
@@ -237,6 +234,26 @@ void drawScene(Canvas c, Size size, Project pr, Vp v, SceneOpts so, ImgStore img
     } else if (o is TextObj) {
       final px = m.max(7.0 * ts, o.fs * v.k);
       drawText(c, o.s, v.w2s(o.p), px, Color(o.color ?? pal.text.toARGB32()), rad: o.rot * d2r, bold: o.bold);
+    } else if (o is Compass) {
+      final col = Color(o.color ?? pal.text.toARGB32());
+      final shaft = Paint()
+        ..style = PaintingStyle.stroke
+        ..isAntiAlias = true
+        ..color = col
+        ..strokeWidth = 1.6 * ts
+        ..strokeCap = StrokeCap.round;
+      final fillA = Paint()
+        ..style = PaintingStyle.fill
+        ..isAntiAlias = true
+        ..color = col;
+      final px = m.max(7.0 * ts, o.fs * v.k);
+      for (int i = 0; i < 4; i++) {
+        c.drawLine(v.w2s(o.c), v.w2s(o.tip(i)), shaft);
+        final h = o.head(i).map(v.w2s).toList();
+        c.drawPath(Path()..moveTo(h[0].dx, h[0].dy)..lineTo(h[1].dx, h[1].dy)..lineTo(h[2].dx, h[2].dy)..close(), fillA);
+        drawText(c, Compass.names[i], v.w2s(o.labelAt(i)), px, col, bold: true);
+      }
+      c.drawCircle(v.w2s(o.c), 3 * ts, fillA);
     }
   }
 
@@ -265,6 +282,9 @@ void drawScene(Canvas c, Size size, Project pr, Vp v, SceneOpts so, ImgStore img
       } else if (o is Dim) {
         final l = o.line;
         c.drawLine(v.w2s(l[0]), v.w2s(l[1]), lines..strokeWidth = 3);
+      } else if (o is Compass) {
+        final b = o.bounds;
+        c.drawRect(Rect.fromPoints(v.w2s(P(b.x0, b.y0)), v.w2s(P(b.x1, b.y1))), lines..strokeWidth = 1.5);
       } else if (o is TextObj) {
         final px = m.max(7.0, o.fs * v.k);
         final sz = textSize(o.s, px);

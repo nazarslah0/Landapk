@@ -144,6 +144,15 @@ String exportSvg(Project pr, Pal pal) {
       text(fmtNum(o.length), P(mp.x, mp.y - 8 * u), 10 * u, pal.dim, rotDeg: readableAngle(o.b - o.a) * r2d);
     } else if (o is TextObj) {
       text(o.s, o.p, m.max(7 * u, o.fs), Color(o.color ?? pal.text.toARGB32()), rotDeg: o.rot, bold: o.bold);
+    } else if (o is Compass) {
+      final colC = Color(o.color ?? pal.text.toARGB32());
+      final colH = _hex(colC);
+      for (int i = 0; i < 4; i++) {
+        final t = o.tip(i);
+        sb.writeln("<line x1='${_n(o.c.x)}' y1='${_n(o.c.y)}' x2='${_n(t.x)}' y2='${_n(t.y)}' stroke='$colH' stroke-width='${_n(1.6 * u)}' stroke-linecap='round'/>");
+        sb.writeln("<polygon points='${o.head(i).map((q) => '${_n(q.x)},${_n(q.y)}').join(' ')}' fill='$colH'/>");
+        text(Compass.names[i], o.labelAt(i), m.max(7 * u, o.fs), colC, bold: true);
+      }
     }
   }
 
