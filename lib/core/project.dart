@@ -1,7 +1,6 @@
 // المشروع: الطبقات والكائنات والعمليات الهندسية (نقل، تدوير، رصيف، شارع، زوايا...) + التراجع.
 import 'dart:convert';
 import 'dart:math' as m;
-import 'geo.dart';
 import 'geom.dart';
 import 'model.dart';
 
@@ -82,10 +81,11 @@ class Project {
   bool printBW = false;
   bool streetNames = true;
   bool stickRoad = true;
-  GeoRef? geo; // الصورة الجوية المثبتة
   bool showArea = true; // إظهار المساحة داخل القطعة
   bool showEdges = true; // إظهار أطوال الأضلاع
   bool showPaper = true;
+  /// ربط الأبعاد بالرسم: عند التفعيل تتبع الأرقام المعروضة الأبعاد الفعلية عند التحجيم، وتعدّل الخصائص الأبعاد فعلياً.
+  bool linkDims = false;
   Map<String, String> images = {}; // key -> base64
   Map<String, dynamic> snapCfg = {};
 
@@ -168,8 +168,7 @@ class Project {
       'next': nextId,
       'pal': pal,
       'snap': snapCfg,
-      'opt': {'bw': printBW, 'sn': streetNames, 'st': stickRoad, 'paper': showPaper, 'sa': showArea, 'se': showEdges},
-      if (geo != null) 'geo': geo!.toJson(),
+      'opt': {'bw': printBW, 'sn': streetNames, 'st': stickRoad, 'paper': showPaper, 'sa': showArea, 'se': showEdges, 'ld': linkDims},
       if (withImages) 'images': {for (final k in used) if (images[k] != null) k: images[k]},
     };
   }
@@ -200,9 +199,8 @@ class Project {
       showPaper = o['paper'] != false;
       showArea = o['sa'] != false;
       showEdges = o['se'] != false;
+      linkDims = o['ld'] == true;
     }
-    final gj = j['geo'];
-    geo = gj is Map ? GeoRef.fromJson(Map<String, dynamic>.from(gj)) : null;
     if (j['images'] is Map) (j['images'] as Map).forEach((k, v) => images[k.toString()] = v.toString());
   }
 
@@ -451,6 +449,12 @@ class Project {
     return t;
   }
 
+  Compass addCompass(P c, double len, double fs) {
+    final k = Compass(newId(), 'TEXT', c, len, fs);
+    objs.add(k);
+    return k;
+  }
+
   Dim addDim(P a, P b, double off) {
     final d = Dim(newId(), 'DIMS', a, b, off);
     objs.add(d);
@@ -468,15 +472,24 @@ class Project {
     }
   }
 
+  /// قبل تعديل شكل قطعة: مع ربط الأبعاد تتبع الأرقام الشكل الجديد، وبدونه تُثبَّت الأرقام الحالية.
+  void fixLabels(Plot p) {
+    if (linkDims) {
+      p.clearLabels();
+    } else {
+      p.freezeLabels();
+    }
+  }
+
   // ------------------------------------------------------------ تحرير رؤوس القطعة
   /// تحريك رأس قطعة (يثبّت الأرقام المعروضة أولاً).
   void movePlotVertex(Plot p, int i, P to) {
-    p.freezeLabels();
+    fixLabels(p);
     p.pts = List<P>.from(p.pts)..[i] = to;
   }
 
   void insertPlotVertex(Plot p, int afterIdx, P at) {
-    p.freezeLabels();
+    fixLabels(p);
     final l = List<P>.from(p.pts)..insert(afterIdx + 1, at);
     p.pts = l;
     p.shiftLabelsInsert(afterIdx);
@@ -484,7 +497,7 @@ class Project {
 
   bool removePlotVertex(Plot p, int i) {
     if (p.pts.length <= 3) return false;
-    p.freezeLabels();
+    fixLabels(p);
     p.pts = List<P>.from(p.pts)..removeAt(i);
     p.shiftLabelsRemove(i);
     return true;

@@ -132,6 +132,12 @@ String projectToDxf(Project pr) {
       text(L, fmtNum(o.length), mid(l[0], l[1]), tH, mod360(m2d(o.b - o.a)));
     } else if (o is TextObj) {
       text(L, o.s, o.p, o.fs, o.rot);
+    } else if (o is Compass) {
+      for (int i = 0; i < 4; i++) {
+        poly(L, [o.c, o.tip(i)], false);
+        poly(L, o.head(i), true);
+        text(L, Compass.names[i], o.labelAt(i), o.fs, 0);
+      }
     }
   }
   for (final b in pr.blocks) {

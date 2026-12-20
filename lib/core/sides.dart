@@ -57,3 +57,30 @@ List<P> resizeSideEnd(List<P> v, int i, double len) {
   o[(i + 1) % n] = P(a.x + u.x * len, a.y + u.y * len);
   return o;
 }
+
+/// لأي عدد أضلاع: رباعي → حل كامل للأطوال الأربعة، غيره → تحريك نهاية كل ضلع معدّل.
+List<P>? resizeSides(List<P> v, List<double> l) {
+  if (v.length == 4) return fitQuadSides(v, l);
+  var o = List<P>.of(v);
+  for (int i = 0; i < v.length; i++) {
+    final cur = o[i].distTo(o[(i + 1) % v.length]);
+    if ((l[i] - cur).abs() > 0.005) o = resizeSideEnd(o, i, l[i]);
+  }
+  return o;
+}
+
+/// قطعة بثلاثة أضلاع معلومة: l1 الأيسر، l2 العلوي، l3 الأيمن، والزاويتان الداخليتان عند طرفي الضلع العلوي.
+/// الضلع الرابع (الواجهة) يُحسب تلقائياً بإغلاق الشكل. يعيد الرؤوس [أسفل-يسار، أعلى-يسار، أعلى-يمين، أسفل-يمين].
+List<P>? threeSidePlot(double l1, double l2, double l3, double a1Deg, double a2Deg) {
+  if (!(l1 > 0 && l2 > 0 && l3 > 0)) return null;
+  if (!(a1Deg > 5 && a1Deg < 175 && a2Deg > 5 && a2Deg < 175)) return null;
+  final a1 = a1Deg * m.pi / 180, a2 = a2Deg * m.pi / 180;
+  final p1 = const P(0, 0), p2 = P(l2, 0);
+  final p0 = P(l1 * m.cos(a1), l1 * m.sin(a1));
+  final p3 = P(l2 - l3 * m.cos(a2), l3 * m.sin(a2));
+  final q = [p0, p1, p2, p3];
+  if (p0.distTo(p3) < 0.01) return null;
+  if (_segX(q[0], q[1], q[2], q[3]) || _segX(q[1], q[2], q[3], q[0])) return null;
+  if (polyArea(q) < 0.01) return null;
+  return q;
+}

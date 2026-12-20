@@ -123,6 +123,11 @@ abstract class Obj {
           ..color = (j['c'] as num?)?.toInt()
           ..bold = j['b'] == true;
         break;
+      case 'compass':
+        o = Compass(id, ly, P.fromJson(j['c']), ((j['len'] ?? 20) as num).toDouble(), ((j['fs'] ?? 3) as num).toDouble())
+          ..rot = ((j['rot'] ?? 0) as num).toDouble()
+          ..color = (j['col'] as num?)?.toInt();
+        break;
       case 'img':
         o = ImageObj(id, ly, (j['key'] ?? '') as String, P.fromJson(j['c']), (j['w'] as num).toDouble(), (j['h'] as num).toDouble())
           ..rot = ((j['rot'] ?? 0) as num).toDouble()
@@ -173,6 +178,16 @@ class Plot extends Obj {
   double get area => polyArea(pts);
   P get center => vcenter(pts);
   double edgeLen(int i) => pts[i].distTo(pts[(i + 1) % pts.length]);
+  /// اسم الضلع حسب موضعه على الشاشة (للرباعي) أو رقمه.
+  String sideName(int i) {
+    final n = pts.length;
+    if (n != 4) return 'الضلع ${i + 1}';
+    final q = pts[i], r = pts[(i + 1) % n], ctr = center;
+    final dx = (q.x + r.x) / 2 - ctr.x, dy = (q.y + r.y) / 2 - ctr.y;
+    if (dy.abs() >= dx.abs()) return dy < 0 ? 'العلوي' : 'السفلي';
+    return dx > 0 ? 'الأيمن' : 'الأيسر';
+  }
+
   String edgeText(int i) => lab['e$i'] ?? '${fmtNum(edgeLen(i))}م';
   String get areaText => lab['a'] ?? '${fmtNum(area)}م²';
 
@@ -497,6 +512,82 @@ class TextObj extends Obj {
     if (rot != 0) j['rot'] = rd(rot);
     if (color != null) j['c'] = color;
     if (bold) j['b'] = true;
+    return j;
+  }
+}
+
+/// سهام الاتجاهات الأربعة (شمال/شرق/جنوب/غرب) كعنصر واحد: الطول وحجم الكتابة والدوران قابلة للتعديل.
+class Compass extends Obj {
+  P c;
+  double len; // طول كل سهم (م)
+  double fs; // حجم الكتابة (م)
+  double rot = 0; // الدوران (°) مع عقارب الساعة
+  int? color;
+  Compass(super.id, super.layer, this.c, this.len, this.fs);
+  static const names = ['شمال', 'شرق', 'جنوب', 'غرب'];
+  static const _dirs = [P(0, -1), P(1, 0), P(0, 1), P(-1, 0)];
+  @override
+  String get kind => 'compass';
+  P dir(int i) => _dirs[i].rotated(rot);
+  P tip(int i) {
+    final d = dir(i);
+    return P(c.x + d.x * len, c.y + d.y * len);
+  }
+
+  /// مركز الكتابة عند رأس السهم (تبقى الكتابة أفقية مقروءة).
+  P labelAt(int i) {
+    final d = dir(i);
+    final off = fs * (.9 + d.x.abs() * names[i].length * .28);
+    return P(c.x + d.x * (len + off), c.y + d.y * (len + off));
+  }
+
+  /// مثلث رأس السهم: [الرأس، قاعدة1، قاعدة2].
+  List<P> head(int i) {
+    final d = dir(i);
+    final hl = len * .2, hw = len * .08;
+    final bx = c.x + d.x * (len - hl), by = c.y + d.y * (len - hl);
+    return [tip(i), P(bx - d.y * hw, by + d.x * hw), P(bx + d.y * hw, by - d.x * hw)];
+  }
+
+  @override
+  List<P> get verts => [c, for (int i = 0; i < 4; i++) tip(i)];
+  @override
+  Box get bounds {
+    final pts = <P>[c];
+    for (int i = 0; i < 4; i++) {
+      pts.add(tip(i));
+      pts.add(labelAt(i));
+    }
+    return boundsOf(pts).inflate(fs * 1.1);
+  }
+
+  @override
+  Compass clone() => Compass(id, layer, c, len, fs)
+    ..rot = rot
+    ..color = color
+    ..hidden = hidden
+    ..locked = locked;
+  @override
+  void apply(Xf t) {
+    c = t.apply(c);
+    len *= t.scaleFactor;
+    fs *= t.scaleFactor;
+    rot = mod360(rot + (t.mirrored ? -t.angleDeg : t.angleDeg));
+  }
+
+  @override
+  List<List<P>> get segs => const [];
+  @override
+  bool hit(P q, double tol) => bounds.inflate(tol).hits(Box(q.x, q.y, q.x, q.y));
+  @override
+  Map<String, dynamic> toJson() {
+    final j = <String, dynamic>{};
+    _base(j);
+    j['c'] = c.toJson();
+    j['len'] = rd(len);
+    j['fs'] = rd(fs);
+    if (rot != 0) j['rot'] = rd(rot);
+    if (color != null) j['col'] = color;
     return j;
   }
 }
