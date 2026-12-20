@@ -2,11 +2,13 @@
 import 'dart:convert';
 import 'dart:math' as m;
 import 'dart:ui';
+import 'dart:ui' as ui;
 import 'package:flutter/painting.dart';
 import '../core/geom.dart';
 import '../core/model.dart';
 import '../core/project.dart';
 import 'palette.dart';
+import 'ivory.dart';
 
 /// عرض: k بكسل لكل متر، (ox,oy) موضع نقطة الأصل بالبكسل.
 class Vp {
@@ -95,7 +97,13 @@ class SceneOpts {
   int? imgEdit; // id صورة في وضع التحرير
   /// معامل تكبير الخطوط والنصوص (1 للشاشة، وdpi/160 للتصدير) كي تبقى النسب كما على الشاشة.
   double ts;
-  SceneOpts(this.pal, {this.grid = true, this.paper = true, this.forExport = false, this.ts = 1, Set<int>? sel, this.imgEdit}) : sel = sel ?? {};
+
+  /// النمط العاجي (أرصفة طابوق، أسفلت، أشجار، إطار ولوحة جانبية).
+  bool ivory;
+
+  /// معامل تكبير أرقام الأبعاد عند التصدير.
+  double ds;
+  SceneOpts(this.pal, {this.grid = true, this.paper = true, this.forExport = false, this.ts = 1, Set<int>? sel, this.imgEdit, this.ivory = false, this.ds = 1}) : sel = sel ?? {};
 }
 
 Path _poly(Vp v, List<P> pts, {bool close = true}) {
@@ -154,6 +162,11 @@ void drawScene(Canvas c, Size size, Project pr, Vp v, SceneOpts so, ImgStore img
     }
   }
 
+  final mmW = pr.page.scale / 1000; // متر لكل 1مم على الورق
+  final roads = pr.objs.whereType<Road>().where(pr.live).toList();
+  if (so.ivory) {
+    _ivoryNet(c, pr, roads, v, so, vb, mmW);
+  } else {
   // الأرصفة
   for (final b in pr.blocks) {
     final h = pr.blockHull(b);
@@ -166,7 +179,6 @@ void drawScene(Canvas c, Size size, Project pr, Vp v, SceneOpts so, ImgStore img
   }
 
   // الشوارع (ثلاث تمريرات: حدود، تعبئة، خط وسطي)
-  final roads = pr.objs.whereType<Road>().where(pr.live).toList();
   for (final r in roads) {
     if (!viewBoxHits(vb, r.bounds)) continue;
     final path = _poly(v, r.pts, close: r.closed);
@@ -199,9 +211,15 @@ void drawScene(Canvas c, Size size, Project pr, Vp v, SceneOpts so, ImgStore img
         ..style = PaintingStyle.stroke
         ..color = pal.stB.withValues(alpha: .55)
         ..strokeWidth = ts;
-      _dashed(c, r.pts.map(v.w2s).toList(), r.closed, dp, 8 * ts, 8 * ts);
+      final szW = m.min(r.w * v.k * .5, 16.0 * ts) / v.k;
+      final spot = (pr.streetNames && r.showName && r.name.isNotEmpty) ? roadLabelSpot(r, estTextW(r.name, szW)) : null;
+      for (final pl in dashPolylines(r.pts, r.closed, 8 * ts / v.k, 8 * ts / v.k, gapC: spot?.s ?? -1, gapHalf: spot == null ? 0 : estTextW(r.name, szW) / 2 + szW * .9)) {
+        c.drawPath(_poly(v, pl, close: false), dp);
+      }
     }
     if (pr.streetNames && r.showName && r.name.isNotEmpty) _roadName(c, r, v, pal, ts);
+  }
+
   }
 
   // القطع
@@ -209,11 +227,21 @@ void drawScene(Canvas c, Size size, Project pr, Vp v, SceneOpts so, ImgStore img
     if (!pr.live(p) || !viewBoxHits(vb, p.bounds)) continue;
     final path = _poly(v, p.pts);
     c.drawPath(path, fill..color = Color(p.fill ?? pal.plotF.toARGB32()));
-    c.drawPath(path, stroke..color = Color(p.border ?? pal.plotB.toARGB32())..strokeWidth = 1.4 * ts..strokeJoin = StrokeJoin.miter);
+    c.drawPath(path, stroke..color = Color(p.border ?? pal.plotB.toARGB32())..strokeWidth = so.ivory ? m.max(1.4 * ts, .26 * mmW * v.k) : 1.4 * ts..strokeJoin = StrokeJoin.miter);
   }
   for (final p in pr.plots) {
     if (!pr.live(p) || !viewBoxHits(vb, p.bounds)) continue;
-    _plotLabels(c, p, v, pal, ts, pr.showArea, pr.showEdges, so.forExport);
+    _plotLabels(c, p, v, pal, ts, pr.showArea, pr.showEdges, so.forExport, so.forExport ? so.ds : 1.0, so.ivory);
+  }
+
+  // الأشجار: تلقائية على الأرصفة (النمط العاجي) + اليدوية
+  if (so.ivory) {
+    for (final t in autoTrees(pr, maxR: 2.0 * mmW)) {
+      if (viewBoxHits(vb, Box(t.c.x - t.r, t.c.y - t.r, t.c.x + t.r, t.c.y + t.r))) drawTree(c, v.w2s(t.c), t.r * v.k);
+    }
+  }
+  for (final t in pr.objs.whereType<Tree>()) {
+    if (pr.live(t) && viewBoxHits(vb, t.bounds)) drawTree(c, v.w2s(t.c), t.r * v.k);
   }
 
   // خطوط ودوائر
@@ -230,7 +258,7 @@ void drawScene(Canvas c, Size size, Project pr, Vp v, SceneOpts so, ImgStore img
   for (final o in pr.objs) {
     if (!pr.live(o)) continue;
     if (o is Dim) {
-      _dim(c, o, v, pal, ts);
+      _dim(c, o, v, pal, ts, so.forExport ? so.ds : 1.0, so.ivory);
     } else if (o is TextObj) {
       final px = m.max(7.0 * ts, o.fs * v.k);
       drawText(c, o.s, v.w2s(o.p), px, Color(o.color ?? pal.text.toARGB32()), rad: o.rot * d2r, bold: o.bold);
@@ -255,6 +283,11 @@ void drawScene(Canvas c, Size size, Project pr, Vp v, SceneOpts so, ImgStore img
       }
       c.drawCircle(v.w2s(o.c), 3 * ts, fillA);
     }
+  }
+
+  if (so.ivory && so.forExport && so.paper) {
+    final pg = pr.page;
+    ivoryDecor(CanvasGx(c, v.w2s(P(pg.ox, pg.oy)), v.k * mmW), pr, pal, pg.wMm, pg.hMm);
   }
 
   // التحديد
@@ -285,6 +318,8 @@ void drawScene(Canvas c, Size size, Project pr, Vp v, SceneOpts so, ImgStore img
       } else if (o is Compass) {
         final b = o.bounds;
         c.drawRect(Rect.fromPoints(v.w2s(P(b.x0, b.y0)), v.w2s(P(b.x1, b.y1))), lines..strokeWidth = 1.5);
+      } else if (o is Tree) {
+        c.drawCircle(v.w2s(o.c), o.r * v.k, lines);
       } else if (o is TextObj) {
         final px = m.max(7.0, o.fs * v.k);
         final sz = textSize(o.s, px);
@@ -369,22 +404,6 @@ void _grid(Canvas c, Size s, Vp v, Pal pal) {
   }
 }
 
-void _dashed(Canvas c, List<Offset> pts, bool closed, Paint p, double on, double off) {
-  final n = closed ? pts.length : pts.length - 1;
-  for (int i = 0; i < n; i++) {
-    final a = pts[i], b = pts[(i + 1) % pts.length];
-    final d = b - a, len = d.distance;
-    if (len < 1) continue;
-    final u = d / len;
-    double t = 0;
-    while (t < len) {
-      final e = m.min(t + on, len);
-      c.drawLine(a + u * t, a + u * e, p);
-      t += on + off;
-    }
-  }
-}
-
 void _roadName(Canvas c, Road r, Vp v, Pal pal, double ts) {
   // أطول مقطع
   P? best;
@@ -407,7 +426,7 @@ void _roadName(Canvas c, Road r, Vp v, Pal pal, double ts) {
   drawText(c, r.name, v.w2s(best), px, pal.text, rad: readableAngle(bd));
 }
 
-void _plotLabels(Canvas c, Plot p, Vp v, Pal pal, double ts, bool showArea, bool showEdges, bool force) {
+void _plotLabels(Canvas c, Plot p, Vp v, Pal pal, double ts, bool showArea, bool showEdges, bool force, double ds, bool ivory) {
   final b = p.bounds;
   // الأبعاد بما يكافئ بكسلات الشاشة، كي تتطابق قرارات الإظهار بين الشاشة والتصدير.
   final wpx = b.w * v.k / ts, hpx = b.h * v.k / ts;
@@ -453,13 +472,23 @@ void _plotLabels(Canvas c, Plot p, Vp v, Pal pal, double ts, bool showArea, bool
       final mp = mid(a, q);
       var n = (q - a).unit.perp;
       if (n.dot(mp - cen) < 0) n = -n;
-      final pos = v.w2s(mp) - Offset(n.x, n.y) * (fs0 * .40 * ts + .5 * ts);
-      drawText(c, p.edgeText(i), pos, fs0 * .75 * ts, pal.dim, rad: readableAngle(q - a));
+      final str = p.edgeText(i);
+      var sz = fs0 * .75 * ts * ds * (ivory ? 1.15 : 1.0);
+      if (force) {
+        final tw = textSize(str, sz, bold: ivory).width;
+        final avail = a.distTo(q) * v.k * .92;
+        if (tw > avail) {
+          sz *= avail / tw;
+          if (sz < fs0 * .75 * ts * .6) continue;
+        }
+      }
+      final pos = v.w2s(mp) - Offset(n.x, n.y) * (sz * .55 + .5 * ts);
+      drawText(c, str, pos, sz, pal.dim, rad: readableAngle(q - a), bold: ivory);
     }
   }
 }
 
-void _dim(Canvas c, Dim d, Vp v, Pal pal, double ts) {
+void _dim(Canvas c, Dim d, Vp v, Pal pal, double ts, double ds, bool ivory) {
   final l = d.line;
   final paint = Paint()
     ..color = pal.dim
@@ -476,7 +505,7 @@ void _dim(Canvas c, Dim d, Vp v, Pal pal, double ts) {
     c.drawLine(p0, p0 + dv * 8 * ts + pv * 3 * ts, paint);
     c.drawLine(p0, p0 + dv * 8 * ts - pv * 3 * ts, paint);
   }
-  drawText(c, fmtNum(d.length), v.w2s(mid(l[0], l[1])) - Offset(0, 8 * ts), 10 * ts, pal.dim, rad: readableAngle(d.b - d.a));
+  drawText(c, fmtNum(d.length), v.w2s(mid(l[0], l[1])) - Offset(0, 8 * ts * ds), 10 * ts * ds, pal.dim, rad: readableAngle(d.b - d.a), bold: ivory);
 }
 
 /// إطار الورقة وشكلها.
@@ -484,6 +513,13 @@ void drawPaper(Canvas c, Project pr, Vp v, Pal pal, SceneOpts so) {
   final pg = pr.page;
   final a = v.w2s(P(pg.ox, pg.oy)), b = v.w2s(P(pg.ox + pg.wM, pg.oy + pg.hM));
   final r = Rect.fromPoints(a, b);
+  if (so.ivory) {
+    c.drawRect(
+        r,
+        Paint()
+          ..shader = ui.Gradient.linear(r.topLeft, r.bottomRight, [const Color(0xFFFFFBF0), pal.paper, const Color(0xFFF6EEDA)], [0, .5, 1]));
+    return;
+  }
   if (!so.forExport) {
     c.drawRect(r.shift(const Offset(3, 4)), Paint()..color = const Color(0x22000000));
     c.drawRect(r, Paint()..color = pal.paper);
@@ -589,7 +625,185 @@ Future<Image> renderSheet(Project pr, Pal pal, ImgStore imgs, {double dpi = 150,
   c.translate(-t.left, -t.top);
   c.drawRect(Rect.fromLTWH(0, 0, w.toDouble(), h.toDouble()), Paint()..color = pal.paper);
   final v = Vp(k, -pg.ox * k, -pg.oy * k);
-  final so = SceneOpts(pal, grid: false, paper: true, forExport: true, ts: dpi / 160);
+  final so = SceneOpts(pal, grid: false, paper: true, forExport: true, ts: dpi / 160, ivory: pr.style == 'ivory' && !pr.printBW, ds: pr.dimScale);
   drawScene(c, Size(w.toDouble(), h.toDouble()), pr, v, so, imgs);
   return rec.endRecording().toImage(t.width.round(), t.height.round());
+}
+
+
+/// رسم شجرة (تاج بفصوص وتدرج وظل) بنصف قطر rPx بكسل.
+void drawTree(Canvas c, Offset o, double rPx) {
+  if (rPx < .6) return;
+  if (rPx < 2.5) {
+    c.drawCircle(o, rPx, Paint()..color = const Color(0xFF3E9A47));
+    return;
+  }
+  final seed = ((o.dx * 7 + o.dy * 13).abs() % 60) * m.pi / 180;
+  c.drawCircle(o + Offset(rPx * .22, rPx * .3), rPx * .95, Paint()..color = const Color(0x33000000)..maskFilter = MaskFilter.blur(BlurStyle.normal, rPx * .22));
+  final lobe = Paint()..color = const Color(0xFF2F8A3C);
+  for (int i = 0; i < 6; i++) {
+    final a = seed + i * m.pi / 3;
+    c.drawCircle(o + Offset(m.cos(a), m.sin(a)) * rPx * .6, rPx * .5, lobe);
+  }
+  c.drawCircle(
+      o,
+      rPx * .86,
+      Paint()
+        ..shader = ui.Gradient.radial(o + Offset(-rPx * .25, -rPx * .3), rPx * 1.1, const [Color(0xFF7BC36E), Color(0xFF3E9A47), Color(0xFF1F6B2E)], const [0, .55, 1]));
+  c.drawCircle(o + Offset(-rPx * .28, -rPx * .32), rPx * .3, Paint()..color = const Color(0x669AD68C));
+}
+
+/// شبكة الشوارع والأرصفة بالنمط العاجي: أسفلت ← خط وسط (بفجوة لاسم الشارع) ← أرصفة طابوق وبردورة ← أسماء.
+void _ivoryNet(Canvas c, Project pr, List<Road> roads, Vp v, SceneOpts so, Box vb, double mmW) {
+  final pal = so.pal, ts = so.ts;
+  final mmPx = v.k * mmW;
+  final stroke = Paint()
+    ..style = PaintingStyle.stroke
+    ..isAntiAlias = true;
+  for (final r in roads) {
+    if (!viewBoxHits(vb, r.bounds)) continue;
+    c.drawPath(
+        _poly(v, r.pts, close: r.closed),
+        stroke
+          ..color = Color(r.color ?? pal.stF.toARGB32())
+          ..strokeWidth = r.w * v.k
+          ..strokeCap = StrokeCap.butt
+          ..strokeJoin = StrokeJoin.miter
+          ..strokeMiterLimit = 4);
+  }
+  final spots = <Road, RoadLabelSpot?>{};
+  final sizes = <Road, double>{};
+  for (final r in roads) {
+    final szW = m.min(r.w * .5, 2.9 * mmW);
+    sizes[r] = szW;
+    final want = pr.streetNames && r.showName && r.name.isNotEmpty && szW * v.k >= 6 * ts;
+    spots[r] = want ? roadLabelSpot(r, estTextW(r.name, szW, bold: true)) : null;
+  }
+  for (final r in roads) {
+    if (!viewBoxHits(vb, r.bounds) || !r.dots || r.w * mmPx / mmW < 14 * ts) continue;
+    final sp = spots[r];
+    final dp = Paint()
+      ..style = PaintingStyle.stroke
+      ..isAntiAlias = true
+      ..strokeCap = StrokeCap.butt
+      ..color = pal.roadLine
+      ..strokeWidth = m.max(.8 * ts, .32 * mmPx);
+    final half = sp == null ? 0.0 : estTextW(r.name, sizes[r]!, bold: true) / 2 + sizes[r]! * .9;
+    for (final pl in dashPolylines(r.pts, r.closed, 2.4 * mmW, 1.8 * mmW, gapC: sp?.s ?? -1, gapHalf: half)) {
+      c.drawPath(_poly(v, pl, close: false), dp);
+    }
+  }
+  // الأرصفة
+  for (final b in pr.blocks) {
+    final h = pr.blockHull(b);
+    if (h.length < 3) continue;
+    final oh = offsetConvex(h, b.w);
+    if (!viewBoxHits(vb, boundsOf(oh))) continue;
+    final outer = roundPoly(oh, b.w * 1.5);
+    final ring = Path()
+      ..fillType = PathFillType.evenOdd
+      ..addPath(_poly(v, outer), Offset.zero)
+      ..addPath(_poly(v, h), Offset.zero);
+    final base = Color(b.color ?? pal.swF.toARGB32());
+    c.drawPath(ring, Paint()..style = PaintingStyle.fill..isAntiAlias = true..color = base);
+    final brickPx = 1.1 * mmPx;
+    if (brickPx >= 2.2) {
+      c.save();
+      c.clipPath(ring, doAntiAlias: true);
+      final seg = Path();
+      final box = boundsOf(outer);
+      final vis = Box(m.max(box.x0, vb.x0), m.max(box.y0, vb.y0), m.min(box.x1, vb.x1), m.min(box.y1, vb.y1));
+      if (vis.x1 > vis.x0 && vis.y1 > vis.y0) {
+        for (final l in brickLines(vis, 1.8 * mmW, 1.1 * mmW)) {
+          final a = v.w2s(l[0]), d = v.w2s(l[1]);
+          seg.moveTo(a.dx, a.dy);
+          seg.lineTo(d.dx, d.dy);
+        }
+        c.drawPath(seg, stroke..color = Color.lerp(base, const Color(0xFFFFFFFF), .5)!..strokeWidth = m.max(.6 * ts, .13 * mmPx)..strokeCap = StrokeCap.butt);
+      }
+      c.restore();
+    }
+    // البردورة: خط أبيض ثم شرائط برتقالية متقطعة، وخط رفيع أبيض على الحد الداخلي
+    final cw = m.max(1.0 * ts, .55 * mmPx);
+    final op = _poly(v, outer);
+    c.drawPath(op, stroke..color = const Color(0xFFFFFFFF)..strokeWidth = cw..strokeJoin = StrokeJoin.round);
+    final orange = Paint()
+      ..style = PaintingStyle.stroke
+      ..isAntiAlias = true
+      ..color = pal.curb
+      ..strokeWidth = cw;
+    for (final pl in dashPolylines(outer, true, 1.5 * mmW, 1.5 * mmW)) {
+      c.drawPath(_poly(v, pl, close: false), orange);
+    }
+    c.drawPath(_poly(v, h), stroke..color = const Color(0xFFFFFFFF)..strokeWidth = m.max(.6 * ts, .35 * mmPx));
+  }
+  // أسماء الشوارع
+  for (final r in roads) {
+    final sp = spots[r];
+    if (sp == null || !viewBoxHits(vb, r.bounds)) continue;
+    drawText(c, r.name, v.w2s(sp.pos), sizes[r]! * v.k, pal.roadLine, rad: readableAngle(sp.dir), bold: true);
+  }
+}
+
+/// تنفيذ Gx على Canvas: وحداته مم ورقية؛ o موضع أعلى يسار الورقة، s بكسل لكل مم.
+class CanvasGx extends Gx {
+  final Canvas c;
+  final Offset o;
+  final double s;
+  CanvasGx(this.c, this.o, this.s);
+  Offset _p(double x, double y) => Offset(o.dx + x * s, o.dy + y * s);
+  Paint _f(Color col) => Paint()..style = PaintingStyle.fill..isAntiAlias = true..color = col;
+  Paint _s(Color col, double sw) => Paint()..style = PaintingStyle.stroke..isAntiAlias = true..color = col..strokeWidth = sw * s;
+
+  @override
+  void rrect(double x, double y, double w, double h, double r, {Color? fill, Color? stroke, double sw = .2}) {
+    final rr = RRect.fromRectAndRadius(Rect.fromLTWH(o.dx + x * s, o.dy + y * s, w * s, h * s), Radius.circular(r * s));
+    if (fill != null) c.drawRRect(rr, _f(fill));
+    if (stroke != null) c.drawRRect(rr, _s(stroke, sw));
+  }
+
+  @override
+  void circle(double cx, double cy, double r, {Color? fill, Color? stroke, double sw = .2}) {
+    if (fill != null) c.drawCircle(_p(cx, cy), r * s, _f(fill));
+    if (stroke != null) c.drawCircle(_p(cx, cy), r * s, _s(stroke, sw));
+  }
+
+  @override
+  void poly(List<P> pts, {Color? fill, Color? stroke, double sw = .2, bool close = true}) {
+    final path = Path();
+    for (int i = 0; i < pts.length; i++) {
+      final q = _p(pts[i].x, pts[i].y);
+      i == 0 ? path.moveTo(q.dx, q.dy) : path.lineTo(q.dx, q.dy);
+    }
+    if (close) path.close();
+    if (fill != null) c.drawPath(path, _f(fill));
+    if (stroke != null) c.drawPath(path, _s(stroke, sw)..strokeJoin = StrokeJoin.round);
+  }
+
+  @override
+  void line(double x0, double y0, double x1, double y1, Color col, double sw, {double? dash}) {
+    final p = _s(col, sw);
+    if (dash == null) {
+      c.drawLine(_p(x0, y0), _p(x1, y1), p);
+      return;
+    }
+    final a = _p(x0, y0), b = _p(x1, y1);
+    final d = b - a, len = d.distance;
+    if (len < 1e-6) return;
+    final u = d / len;
+    final on = dash * s;
+    for (double t = 0; t < len; t += 2 * on) {
+      c.drawLine(a + u * t, a + u * m.min(t + on, len), p);
+    }
+  }
+
+  @override
+  void text(String str, double cx, double cy, double size, Color col, {bool bold = false, double rotDeg = 0}) =>
+      drawText(c, str, _p(cx, cy), size * s, col, rad: rotDeg * d2r, bold: bold);
+
+  @override
+  double textW(String str, double size, {bool bold = false}) => textSize(str, size * s, bold: bold).width / s;
+
+  @override
+  void tree(double cx, double cy, double r) => drawTree(c, _p(cx, cy), r * s);
 }
