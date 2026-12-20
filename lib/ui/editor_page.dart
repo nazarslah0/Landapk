@@ -15,7 +15,7 @@ class ScenePainter extends CustomPainter {
 
   @override
   void paint(Canvas c, Size size) {
-    final so = SceneOpts(a.pal, sel: a.sel, imgEdit: a.imgEdit, paper: true, grid: true);
+    final so = SceneOpts(a.pal, sel: a.sel, imgEdit: a.imgEdit, paper: true, grid: true, ivory: a.pr.style == 'ivory' && !a.pr.printBW);
     drawScene(c, size, a.pr, a.vp, so, a.imgs);
     final pal = a.pal;
     final v = a.vp;

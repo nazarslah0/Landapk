@@ -87,7 +87,7 @@ class AppState extends ChangeNotifier {
   }
 
   Pal get pal {
-    final base = pr.printBW ? Pal.bw : (dark ? Pal.dark : Pal.light);
+    final base = pr.printBW ? Pal.bw : (pr.style == 'ivory' ? Pal.ivory : (dark ? Pal.dark : Pal.light));
     return base.withOverrides(pr.pal);
   }
 
