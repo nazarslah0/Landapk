@@ -15,7 +15,7 @@ class ScenePainter extends CustomPainter {
 
   @override
   void paint(Canvas c, Size size) {
-    final so = SceneOpts(a.pal, sel: a.sel, imgEdit: a.imgEdit, paper: true, grid: true, aerial: a.aerial);
+    final so = SceneOpts(a.pal, sel: a.sel, imgEdit: a.imgEdit, paper: true, grid: true);
     drawScene(c, size, a.pr, a.vp, so, a.imgs);
     final pal = a.pal;
     final v = a.vp;
@@ -30,12 +30,21 @@ class ScenePainter extends CustomPainter {
       for (final p in pts.skip(1)) {
         path.lineTo(p.dx, p.dy);
       }
-      if (a.tool == 'rect' && pts.length == 1) {
-        // لا شيء: انتظار الزاوية الثانية
-      }
       c.drawPath(path, line);
       for (final p in pts) {
         c.drawCircle(p, 5, fillP);
+      }
+      if (a.tool == 'split') {
+        if (pts.length >= 3) {
+          c.drawLine(pts.last, pts.first, Paint()..color = pal.accent.withValues(alpha: .5)..strokeWidth = 1.5);
+        }
+        for (int i = 0; i < pts.length; i++) {
+          final tp = TextPainter(
+            text: TextSpan(text: '${i + 1}', style: TextStyle(color: pal.accent, fontSize: 13, fontWeight: FontWeight.bold)),
+            textDirection: TextDirection.ltr,
+          )..layout();
+          tp.paint(c, pts[i] + const Offset(7, -18));
+        }
       }
       if (a.tool == 'road' && a.draft.length >= 2) {
         c.drawPath(path, Paint()..style = PaintingStyle.stroke..color = pal.accent.withValues(alpha: .18)..strokeWidth = 12 * v.k..strokeCap = StrokeCap.butt);
@@ -349,7 +358,7 @@ class _EditorPageState extends State<EditorPage> {
       );
 
   Widget _draftBar(ColorScheme cs) {
-    final canFinish = (a.tool == 'poly' && a.draft.length >= 3) || ((a.tool == 'road' || a.tool == 'line') && a.draft.length >= 2);
+    final canFinish = ((a.tool == 'poly' || a.tool == 'split') && a.draft.length >= 3) || ((a.tool == 'road' || a.tool == 'line') && a.draft.length >= 2);
     return Center(
       child: _pill(
           Row(mainAxisSize: MainAxisSize.min, children: [
@@ -391,6 +400,7 @@ class _EditorPageState extends State<EditorPage> {
             if (hasPlots) b(Icons.south_west, 'شارع جهة', () => a.setTool('side')),
             if (hasPlots) b(Icons.select_all, 'البلوك', a.selectBlockOfSel),
             if (a.sel.length == 1 && a.selObjs.first is Plot) b(Icons.rounded_corner, 'زاوية', () => a.setTool('corner')),
+            if (a.sel.length == 1 && a.selObjs.first is Plot) b(Icons.content_cut, 'تقسيم', a.startSplit),
             b(Icons.content_copy, 'نسخ', a.duplicate),
             b(Icons.copy_all, 'نسخ متعدد', a.copyTo),
             b(Icons.threesixty, 'تدوير', a.rotateCustom),

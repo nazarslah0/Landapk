@@ -54,13 +54,12 @@ void showMoreTools(BuildContext context, AppState a) {
       context,
       (c) => ListView(shrinkWrap: true, children: [
             _item(c, Icons.format_color_fill, 'تعبئة بلوك بنقرة', a.startFill, sub: 'انقر داخل منطقة محاطة بشوارع فتُملأ بالقطع'),
-            _item(c, Icons.satellite_alt, 'الصورة الجوية (أقمار صناعية)', a.aerialDlg, sub: 'خلفية مثبتة بلا أسماء، ابنِ مخططك فوقها'),
             _item(c, Icons.grid_on, 'شوارع بين البلوكات (ملء كل فراغ)', a.buildGapRoads, sub: 'يبني شارعاً في كل فراغ بين البلوكات بعرض المسافة المتاحة ويضبط الأرصفة، دون تحريك البلوكات'),
-            _item(c, Icons.alt_route, 'استيراد الشوارع من خرائط الشوارع (OSM)', a.importStreets, sub: 'يرسم شوارع المنطقة الظاهرة بعرضها من الخريطة (يلزم تثبيت الصورة الجوية)'),
-            _item(c, Icons.auto_fix_high, 'استخراج الشوارع آلياً من خريطة الشوارع', a.startScan, sub: 'اختر مصدر "خريطة شوارع" ثم انقر على لون الشارع، وحدّد العرض يدوياً'),
-            _item(c, Icons.crop_square, 'رسم قطعة بنقطتين', () => a.setTool('rect')),
             _item(c, Icons.grid_view, 'مولّد قطع (شبكة)', a.gridDlg),
             _item(c, Icons.pin_outlined, 'ترقيم القطع تلقائياً', a.renumber),
+            _item(c, Icons.change_history, 'قطعة بثلاثة أضلاع (يُحسب الرابع)', a.threeSidesDlg, sub: 'أدخل ثلاثة أطوال مع الزاويتين، فتُبنى القطعة وتُحسب الواجهة المائلة'),
+            _item(c, Icons.explore, 'سهام الاتجاهات (شمال/جنوب/شرق/غرب)', a.addCompass, sub: 'ضغطة واحدة؛ الطول وحجم الكتابة والدوران من الخصائص'),
+            _item(c, Icons.link, a.pr.linkDims ? 'ربط الأبعاد بالرسم: مفعّل' : 'ربط الأبعاد بالرسم: معطّل', a.toggleLinkDims, sub: 'عند التفعيل تتبع الأبعاد المعروضة التحجيم، وتعديل الأضلاع من الخصائص يغيّر الشكل فعلياً'),
             _item(c, Icons.add_photo_alternate_outlined, 'إضافة صورة مرجعية', a.addImageFromPicker),
             _item(c, Icons.open_with, 'تحرير الصورة المرجعية', a.imgEditExisting),
             _item(c, Icons.square_foot, 'معايرة الصورة (مسافتان معروفتان)', () => a.setTool('calibrate')),
@@ -121,6 +120,15 @@ void showProps(BuildContext context, AppState a) {
             ]));
   } else if (objs.length == 1 && objs.first is TextObj) {
     _textProps(context, a, objs.first as TextObj);
+  } else if (objs.length == 1 && objs.first is Compass) {
+    final k = objs.first as Compass;
+    _sheet(
+        context,
+        (c) => ListView(shrinkWrap: true, children: [
+              const ListTile(title: Text('سهام الاتجاهات')),
+              _item(c, Icons.tune, 'الطول وحجم الكتابة والدوران', () => _compassProps(context, a, k)),
+              ..._colorItems(c, context, a),
+            ]));
   } else {
     _multiProps(context, a);
   }
@@ -130,6 +138,7 @@ void showProps(BuildContext context, AppState a) {
 List<Widget> _colorItems(BuildContext c, BuildContext context, AppState a) {
   final plots = a.selObjs.whereType<Plot>().toList();
   final roads = a.selObjs.whereType<Road>().toList();
+  final comps = a.selObjs.whereType<Compass>().toList();
   final ids = plots.map((e) => e.id).toSet();
   final blocks = a.pr.blocks.where((b) => b.ids.any(ids.contains)).toList();
   Future<void> pick(int? cur, void Function(int?) apply) async {
@@ -162,6 +171,12 @@ List<Widget> _colorItems(BuildContext c, BuildContext context, AppState a) {
               b.color = v;
             }
           })),
+    if (comps.isNotEmpty)
+      _item(c, Icons.palette_outlined, 'لون السهام', () => pick(comps.first.color, (v) {
+            for (final k in comps) {
+              k.color = v;
+            }
+          })),
     if (roads.isNotEmpty)
       _item(c, Icons.edit_road, 'لون الشارع', () => pick(roads.first.color, (v) {
             for (final r in roads) {
@@ -191,6 +206,16 @@ void _multiProps(BuildContext context, AppState a) {
                 if (w.isEmpty && l.isEmpty && ar.isEmpty) return;
                 a.edit(() {
                   for (final p in plots) {
+                    if (a.pr.linkDims && p.pts.length == 4) {
+                      final wv = double.tryParse(w.replaceAll(',', '.')), lv = double.tryParse(l.replaceAll(',', '.'));
+                      final wn = (wv != null && wv > 0) ? wv : null, ln = (lv != null && lv > 0) ? lv : null;
+                      final res = fitQuadSides(p.pts, [wn ?? p.edgeLen(0), ln ?? p.edgeLen(1), wn ?? p.edgeLen(2), ln ?? p.edgeLen(3)]);
+                      if (res != null) {
+                        p.pts = res.map((e) => P(rd(e.x), rd(e.y))).toList();
+                        p.clearLabels();
+                      }
+                      continue;
+                    }
                     if (ar.isNotEmpty) p.lab['a'] = '$arم²';
                     if (p.pts.length == 4) {
                       if (w.isNotEmpty) {
@@ -220,6 +245,7 @@ void _plotProps(BuildContext context, AppState a, Plot p) {
   final n = p.pts.length;
   final isRect = n == 4;
   final edges = <TextEditingController>[for (int i = 0; i < n; i++) TextEditingController(text: p.edgeText(i).replaceAll('م', ''))];
+  final init = [for (final t in edges) t.text];
   Widget f(String label, TextEditingController t, {bool num = false}) => Padding(
         padding: const EdgeInsets.only(bottom: 10),
         child: TextField(controller: t, keyboardType: num ? const TextInputType.numberWithOptions(decimal: true) : TextInputType.text, decoration: InputDecoration(labelText: label, border: const OutlineInputBorder(), isDense: true)),
@@ -234,6 +260,16 @@ void _plotProps(BuildContext context, AppState a, Plot p) {
                 const SizedBox(height: 4),
                 Text('الأرقام المعروضة فقط — لا تغيّر الأبعاد الحقيقية. الأبعاد الفعلية: ${fmtNum(p.area)} م²', style: Theme.of(c).textTheme.bodySmall),
                 const SizedBox(height: 12),
+                StatefulBuilder(
+                    builder: (c2, set) => SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('ربط الأبعاد بالرسم'),
+                        subtitle: Text(a.pr.linkDims ? 'مفعّل: التعديل أدناه يغيّر أبعاد القطعة فعلياً، والتحجيم يغيّر الأرقام معه' : 'معطّل: التعديل أدناه يغيّر الأرقام المعروضة فقط'),
+                        value: a.pr.linkDims,
+                        onChanged: (v) {
+                          a.toggleLinkDims();
+                          set(() {});
+                        })),
                 StatefulBuilder(
                     builder: (c2, set) => SwitchListTile(
                         contentPadding: EdgeInsets.zero,
@@ -305,6 +341,22 @@ void _plotProps(BuildContext context, AppState a, Plot p) {
                     },
                     icon: const Icon(Icons.straighten),
                     label: const Text('تعديل أطوال الأضلاع فعلياً (تحريك الحدود)')),
+                const SizedBox(height: 8),
+                FilledButton.tonalIcon(
+                    onPressed: () {
+                      Navigator.pop(c);
+                      a.subdivideDlg(p);
+                    },
+                    icon: const Icon(Icons.dashboard_customize),
+                    label: const Text('تقسيم الأرض إلى قطع بمساحة مضبوطة')),
+                const SizedBox(height: 8),
+                FilledButton.tonalIcon(
+                    onPressed: () {
+                      Navigator.pop(c);
+                      a.startSplit();
+                    },
+                    icon: const Icon(Icons.content_cut),
+                    label: const Text('تقسيم بالرسم: ارسم القطعة وأعطِ المساحة وضلعاً أو ضلعين')),
                 const SizedBox(height: 12),
                 Row(children: [
                   TextButton(
@@ -316,6 +368,33 @@ void _plotProps(BuildContext context, AppState a, Plot p) {
                   const Spacer(),
                   FilledButton(
                     onPressed: () {
+                      if (a.pr.linkDims) {
+                        double pv(int i, double d) {
+                          final x = double.tryParse(edges[i].text.trim().replaceAll('م', '').replaceAll(',', '.'));
+                          return (x != null && x > 0) ? x : d;
+                        }
+
+                        bool ch(int i) => edges[i].text.trim() != init[i].trim();
+                        final List<double> l;
+                        if (isRect) {
+                          final w = pv(0, p.edgeLen(0)), h = pv(1, p.edgeLen(1));
+                          l = [ch(0) ? w : p.edgeLen(0), ch(1) ? h : p.edgeLen(1), ch(0) ? w : p.edgeLen(2), ch(1) ? h : p.edgeLen(3)];
+                        } else {
+                          l = [for (int i = 0; i < n; i++) ch(i) ? pv(i, p.edgeLen(i)) : p.edgeLen(i)];
+                        }
+                        final res = resizeSides(p.pts, l);
+                        if (res == null) {
+                          a.say('هذه الأطوال لا تكوّن شكلاً ممكناً');
+                          return;
+                        }
+                        a.edit(() {
+                          p.pts = res.map((e) => P(rd(e.x), rd(e.y))).toList();
+                          p.clearLabels();
+                          p.no = no.text.trim();
+                        });
+                        Navigator.pop(c);
+                        return;
+                      }
                       a.edit(() {
                         p.freezeLabels();
                         p.no = no.text.trim();
@@ -352,31 +431,14 @@ void _plotProps(BuildContext context, AppState a, Plot p) {
 /// تعديل طول كل ضلع فعلياً: يحرّك الرؤوس فتتغير الأبعاد الحقيقية والمساحة.
 Future<void> _editSides(BuildContext context, AppState a, Plot p) async {
   final n = p.pts.length;
-  final ctr = p.center;
-  String nm(int i) {
-    if (n != 4) return 'الضلع ${i + 1}';
-    final q = p.pts[i], r = p.pts[(i + 1) % n];
-    final dx = (q.x + r.x) / 2 - ctr.x, dy = (q.y + r.y) / 2 - ctr.y;
-    if (dy.abs() >= dx.abs()) return dy < 0 ? 'العلوي' : 'السفلي';
-    return dx > 0 ? 'الأيمن' : 'الأيسر';
-  }
-
   double r2(double v) => double.parse(v.toStringAsFixed(2));
   final v = await askForm(context, 'أطوال الأضلاع الفعلية', [
-    for (int i = 0; i < n; i++) Fld.num('s$i', 'الضلع ${nm(i)} (م)', r2(p.edgeLen(i))),
+    for (int i = 0; i < n; i++) Fld.num('s$i', 'الضلع ${p.sideName(i)} (م)', r2(p.edgeLen(i))),
   ]);
   if (v == null) return;
   final l = [for (int i = 0; i < n; i++) v['s$i'] as double];
   if (l.any((e) => !(e > 0))) return a.say('الأطوال يجب أن تكون أكبر من صفر');
-  List<P>? res;
-  if (n == 4) {
-    res = fitQuadSides(p.pts, l);
-  } else {
-    res = List<P>.of(p.pts);
-    for (int i = 0; i < n; i++) {
-      if ((l[i] - p.edgeLen(i)).abs() > 0.005) res = resizeSideEnd(res!, i, l[i]);
-    }
-  }
+  final res = resizeSides(p.pts, l);
   if (res == null) return a.say('هذه الأطوال لا تكوّن شكلاً ممكناً، عدّل طولاً آخر');
   final out = res.map((e) => P(rd(e.x), rd(e.y))).toList();
   a.edit(() {
@@ -399,6 +461,22 @@ void _roadProps(BuildContext context, AppState a, Road r) {
       r.name = v['n'] as String;
       r.showName = v['sn'] == true;
       r.dots = v['d'] == true;
+    });
+  });
+}
+
+void _compassProps(BuildContext context, AppState a, Compass k) {
+  askForm(context, 'خصائص سهام الاتجاهات', [
+    Fld.num('len', 'طول السهم (م)', k.len),
+    Fld.num('fs', 'حجم الكتابة (م)', k.fs),
+    Fld.num('rot', 'الدوران (°)', k.rot),
+  ]).then((v) {
+    if (v == null) return;
+    a.edit(() {
+      final l = v['len'] as double, f = v['fs'] as double;
+      if (l > 0) k.len = l;
+      if (f > 0) k.fs = f;
+      k.rot = mod360(v['rot'] as double);
     });
   });
 }

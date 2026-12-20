@@ -5,25 +5,22 @@ import 'dart:math' as m;
 import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import '../core/blockfill.dart';
-import '../core/geo.dart';
 import '../core/geom.dart';
 import '../core/legacy.dart';
 import '../core/gapstreets.dart';
 import '../core/model.dart';
-import '../core/osm.dart';
 import '../core/project.dart';
-import '../core/roadtrace.dart';
+import '../core/sides.dart';
+import '../core/splitdraw.dart';
 import '../core/snap.dart';
 import '../core/snap_engine.dart';
 import '../core/stats.dart';
-import '../render/aerial.dart';
+import '../core/subdivide.dart';
 import '../render/export.dart';
 import '../render/palette.dart';
-import '../render/roadscan.dart';
 import '../render/scene.dart';
 import 'dialogs.dart';
 import 'io_service.dart';
-import 'osm_service.dart';
 
 typedef AskFn = Future<Map<String, dynamic>?> Function(String title, List<Fld> fields);
 enum ImgDrag { none, move, corner }
@@ -31,7 +28,6 @@ enum ImgDrag { none, move, corner }
 const kToolNames = {
   'select': 'تحديد',
   'box': 'تحديد بإطار',
-  'rect': 'قطعة مستطيلة',
   'poly': 'قطعة متعددة الأضلاع',
   'road': 'شارع',
   'line': 'خط',
@@ -43,7 +39,7 @@ const kToolNames = {
   'side': 'شارع على جهة',
   'corner': 'تعديل زاوية',
   'fill': 'تعبئة بلوك',
-  'scan': 'استخراج الشوارع',
+  'split': 'تقسيم بالرسم',
 };
 
 class AppState extends ChangeNotifier {
@@ -51,17 +47,9 @@ class AppState extends ChangeNotifier {
   Vp vp = Vp(3, 0, 0);
   ui.Size canvas = ui.Size.zero;
   final ImgStore imgs = ImgStore();
-  final AerialStore aerial = AerialStore();
-  Timer? _aTimer;
-  AppState() {
-    aerial.onUpdate = () {
-      if (_aTimer?.isActive ?? false) return;
-      _aTimer = Timer(const Duration(milliseconds: 120), notifyListeners);
-    };
-    aerial.onError = (msg) => say(msg);
-  }
   Set<int> sel = {};
   String tool = 'select';
+  int? splitTarget; // رقم القطعة التي يجري تقسيمها بالرسم
   List<P> draft = [];
   P? cursor;
   P? snapMark;
@@ -214,7 +202,7 @@ class AppState extends ChangeNotifier {
     snapMark = null;
     boxSel = null;
     if (t != 'select') imgEdit = null;
-    if (t != 'scan') _scanRaster = null;
+    if (t != 'split') splitTarget = null;
     if (t == 'side') say('اضغط قرب جهة البلوك المحدد');
     if (t == 'corner') say('اضغط قرب زاوية القطعة');
     notifyListeners();
@@ -244,16 +232,12 @@ class AppState extends ChangeNotifier {
       case 'fill':
         _fillAt(vp.s2w(s));
         break;
-      case 'scan':
-        await _scanAt(vp.s2w(s));
-        break;
       case 'select':
       case 'box': {
         if (_hitScaleHandle(s)) break;
         _tapSelect(vp.s2w(s));
         break;
       }
-      case 'rect':
       case 'circle':
       case 'dim':
       case 'measure':
@@ -265,6 +249,7 @@ class AppState extends ChangeNotifier {
         break;
       }
       case 'poly':
+      case 'split':
       case 'road':
       case 'line': {
         final p = _r(snapAt(s).p);
@@ -334,15 +319,6 @@ class AppState extends ChangeNotifier {
   Future<void> _finish2() async {
     final a = draft[0], b = draft[1];
     switch (tool) {
-      case 'rect': {
-        if ((a.x - b.x).abs() < 1e-6 || (a.y - b.y).abs() < 1e-6) {
-          draft = [];
-          return;
-        }
-        edit(() => sel = {pr.addRect(a, b).id});
-        draft = [];
-        break;
-      }
       case 'circle': {
         final r = a.distTo(b);
         if (r > 1e-6) edit(() => sel = {pr.add(CircleObj(pr.newId(), '0', a, rd(r))).id});
@@ -392,6 +368,11 @@ class AppState extends ChangeNotifier {
           sel = {p.id};
         });
         break;
+      }
+      case 'split': {
+        if (draft.length < 3) return;
+        await _splitDlg(List<P>.from(draft));
+        return; // يُفرَّغ الرسم داخل _splitDlg عند النجاح فقط (للمحاولة من جديد عند الخطأ)
       }
       case 'line': {
         final pts = draft;
@@ -499,9 +480,9 @@ class AppState extends ChangeNotifier {
           return o != null && o is! ImageObj && pr.free(o);
         }).toSet();
         _orig = {for (final id in ids) id: pr.byId(id)!.clone()};
-        // تثبيت الأطوال والمساحة المعروضة كي لا تتغير مع التحجيم
+        // تثبيت الأطوال والمساحة المعروضة كي لا تتغير مع التحجيم، إلا عند تفعيل ربط الأبعاد فتتبع الأرقام الشكل الجديد
         for (final o in _orig.values) {
-          if (o is Plot) o.freezeLabels();
+          if (o is Plot) pr.fixLabels(o);
         }
         final c0 = sh.corners[0], c2 = sh.corners[2];
         _grabW = vp.s2w(s);
@@ -798,99 +779,6 @@ class AppState extends ChangeNotifier {
   }
 
   // ---------------------------------------------------------------- الصورة الجوية
-  Future<void> aerialDlg() async {
-    final g = pr.geo;
-    final cur = g == null ? '' : '${g.lat.toStringAsFixed(6)}, ${g.lng.toStringAsFixed(6)}';
-    final v = await ask?.call('الصورة الجوية (أقمار صناعية)', [
-      Fld.text('coord', 'الإحداثيات: انسخها من خرائط جوجل (24.7136, 46.6753). تُثبَّت عند مركز الشاشة الحالي', cur),
-      Fld.choice('pv', 'المصدر', g?.provider ?? 'google', {
-        'google': 'جوجل — أقمار صناعية بدون أسماء',
-        'esri': 'Esri — بديل مجاني',
-        'gmap': 'جوجل — خريطة شوارع',
-        'esrist': 'Esri — خريطة شوارع',
-        'osm': 'OpenStreetMap — خريطة شوارع',
-      }),
-      Fld.num('op', 'الشفافية % (100 = معتمة)', ((g?.opacity ?? 1) * 100).roundToDouble()),
-      const Fld.num('dx', 'إزاحة الصورة شرقاً (م) للضبط الدقيق', 0),
-      const Fld.num('dy', 'إزاحة الصورة شمالاً (م) للضبط الدقيق', 0),
-      Fld.choice('st', 'الحالة', 'on', {'on': 'مفعّلة ومثبتة', 'off': 'إخفاء', 'del': 'حذف الصورة الجوية'}),
-    ]);
-    if (v == null) return;
-    final st = v['st'] as String;
-    if (st == 'del') {
-      edit(() => pr.geo = null);
-      return;
-    }
-    final txt = (v['coord'] as String).trim();
-    final op = ((v['op'] as double) / 100).clamp(.05, 1.0).toDouble();
-    final dx = v['dx'] as double, dy = v['dy'] as double;
-    GeoRef? ng = g;
-    if (txt != cur) {
-      final ll = GeoRef.parse(txt);
-      if (ll == null) {
-        say('الإحداثيات غير صحيحة. الصيغة: 24.7136, 46.6753');
-        return;
-      }
-      final ctr = vp.s2w(ui.Offset(canvas.width / 2, canvas.height / 2));
-      ng = GeoRef(lat: ll.$1, lng: ll.$2, wx: rd(ctr.x), wy: rd(ctr.y));
-    }
-    if (ng == null) {
-      say('أدخل الإحداثيات أولاً');
-      return;
-    }
-    ng.provider = v['pv'] as String;
-    ng.opacity = op;
-    ng.on = st == 'on';
-    ng.wx += dx;
-    ng.wy -= dy;
-    aerial.retry();
-    edit(() => pr.geo = ng);
-    say(ng.on ? 'تم تثبيت الصورة الجوية، ابنِ فوقها' : 'أُخفيت الصورة الجوية');
-  }
-
-  // ---------------------------------------------------------------- شوارع من خرائط الشوارع (OSM)
-  bool osmBusy = false;
-
-  Future<void> importStreets() async {
-    final g = pr.geo;
-    if (g == null) return say('ثبّت الصورة الجوية أولاً (القائمة ← الصورة الجوية) ليُعرف موقع المخطط على الأرض');
-    if (canvas == ui.Size.zero || osmBusy) return;
-    final v = await ask?.call('استيراد الشوارع من الخريطة', [
-      const Fld.num('fw', 'عرض موحّد لكل الشوارع (م) — 0 = من بيانات الخريطة أو حسب نوع الشارع', 0),
-      const Fld.check('svc', 'تضمين الشوارع الخدمية والضيقة', false),
-    ]);
-    if (v == null) return;
-    final a = vp.s2w(ui.Offset.zero), b = vp.s2w(ui.Offset(canvas.width, canvas.height));
-    final x0 = m.min(a.x, b.x), x1 = m.max(a.x, b.x), y0 = m.min(a.y, b.y), y1 = m.max(a.y, b.y);
-    if (m.max(x1 - x0, y1 - y0) > 2500) return say('المنطقة الظاهرة كبيرة. قرّب الشاشة إلى أقل من 2.5 كم');
-    const pad = 30.0;
-    final c1 = g.toLatLng(P(x0 - pad, y1 + pad)), c2 = g.toLatLng(P(x1 + pad, y0 - pad));
-    final q = osmQuery(m.min(c1.$1, c2.$1), m.min(c1.$2, c2.$2), m.max(c1.$1, c2.$1), m.max(c1.$2, c2.$2), service: v['svc'] == true);
-    osmBusy = true;
-    say('جارٍ تنزيل الشوارع...');
-    try {
-      final j = await fetchOverpass(q);
-      final roads = osmRoadsFromJson(j, g, fixedWidth: v['fw'] as double, x0: x0 - pad, y0: y0 - pad, x1: x1 + pad, y1: y1 + pad);
-      if (roads.isEmpty) {
-        say('لم يُعثر على شوارع في هذه المنطقة');
-      } else {
-        final ids = <int>{};
-        edit(() {
-          for (final r in roads) {
-            final pts = r.pts.map((e) => P(rd(e.x), rd(e.y))).toList();
-            ids.add(pr.addRoad(pts, rd(r.w), name: r.name, closed: r.closed).id);
-          }
-          sel = ids;
-        });
-        final est = roads.where((r) => !r.measured).length;
-        say('أُضيف ${roads.length} شارع، منها $est بعرض تقديري. عدّل العرض إن لزم ثم استخدم "تعبئة"');
-      }
-    } catch (e) {
-      say('تعذّر تنزيل الشوارع، تأكد من الإنترنت');
-    } finally {
-      osmBusy = false;
-    }
-  }
 
   // ---------------------------------------------------------------- شوارع بين البلوكات (تملأ كل فراغ)
   double gapSw = 3, gapMinRoad = 3, gapMinGap = 2.5, gapOuter = 0;
@@ -927,95 +815,6 @@ class AppState extends ChangeNotifier {
     say('أُضيف ${r.roads.length} شارع بين البلوكات${tight > 0 ? '، منها $tight في فراغ ضيق بُني بأقصى ما يتسع' : ''}. البلوكات لم تتحرك');
   }
 
-  // ---------------------------------------------------------------- استخراج الشوارع آلياً من خريطة الشوارع
-  double scanW = 12, scanMin = 20, scanSpur = 10;
-  int scanTol = 12;
-  Raster? _scanRaster;
-
-  Future<void> startScan() async {
-    final g = pr.geo;
-    if (g == null || !g.on) return say('ثبّت الصورة الجوية أولاً (القائمة ← الصورة الجوية)');
-    if (!const {'gmap', 'esrist', 'osm'}.contains(g.provider)) {
-      return say('غيّر المصدر إلى "خريطة شوارع" (جوجل أو Esri أو OSM) من نافذة الصورة الجوية');
-    }
-    if (canvas == ui.Size.zero || osmBusy) return;
-    final v = await ask?.call('استخراج الشوارع آلياً', [
-      Fld.num('w', 'عرض الشارع (م) — يُعطى لكل الشوارع المستخرجة وتعدّله بعدها', scanW),
-      Fld.num('tol', 'حساسية اللون (2–40): ارفعها إن تقطّع الشارع، اخفضها إن التصق بما حوله', scanTol.toDouble()),
-      Fld.num('min', 'أقل طول للشارع المستخرج (م)', scanMin),
-    ]);
-    if (v == null) return;
-    scanW = (v['w'] as double).clamp(1, 80).toDouble();
-    scanTol = (v['tol'] as double).round().clamp(2, 40).toInt();
-    scanMin = (v['min'] as double).clamp(3, 500).toDouble();
-    final a = vp.s2w(ui.Offset.zero), b = vp.s2w(ui.Offset(canvas.width, canvas.height));
-    osmBusy = true;
-    say('جارٍ تنزيل الخريطة...');
-    try {
-      _scanRaster = await buildRaster(aerial, g, a.x, a.y, b.x, b.y);
-    } catch (e) {
-      _scanRaster = null;
-    } finally {
-      osmBusy = false;
-    }
-    if (_scanRaster == null) {
-      say('تعذّر تنزيل الخريطة. قرّب الشاشة (أقل من 1.2 كم) وتأكد من الإنترنت');
-      return;
-    }
-    tool = 'scan';
-    draft = [];
-    say('انقر على لون الشارع (الأبيض مثلاً) ليُستخرج. كرّر مع لون آخر لفئة أخرى');
-    notifyListeners();
-  }
-
-  Future<void> _scanAt(P at) async {
-    final rs = _scanRaster, g = pr.geo;
-    if (rs == null || g == null || osmBusy) return;
-    final c = rs.colorAt(g, at);
-    if (c == null) return say('انقر داخل المنطقة التي نُزّلت');
-    osmBusy = true;
-    say('جارٍ استخراج الشوارع...');
-    try {
-      final wpp = rs.mpp * g.c; // أمتار المخطط لكل بكسل
-      final res = await compute(extractRoadPolylines, <String, dynamic>{
-        'rgba': rs.rgba,
-        'w': rs.w,
-        'h': rs.h,
-        'r': c.$1,
-        'g': c.$2,
-        'b': c.$3,
-        'tol': scanTol,
-        'close': 2,
-        'minLen': scanMin / wpp,
-        'spur': scanSpur / wpp,
-        'simp': m.max(1.0, 1.0 / wpp),
-      });
-      if (res.isEmpty) {
-        say('لم يُستخرج شيء. جرّب رفع الحساسية أو انقر على لون الشارع بدقة');
-      } else {
-        final ids = <int>{};
-        edit(() {
-          for (final f in res) {
-            final pts = <P>[];
-            for (int i = 0; i + 1 < f.length; i += 2) {
-              final p = rs.toWorld(g, f[i], f[i + 1]);
-              pts.add(P(rd(p.x), rd(p.y)));
-            }
-            if (pts.length < 2) continue;
-            final closed = pts.length > 3 && pts.first.distTo(pts.last) < 1e-6;
-            if (closed) pts.removeLast();
-            ids.add(pr.addRoad(pts, scanW, closed: closed).id);
-          }
-          sel = ids;
-        });
-        say('أُضيف ${ids.length} شارع بعرض ${scanW.toStringAsFixed(1)} م. عدّل العرض لاحقاً لكل شارع');
-      }
-    } catch (e) {
-      say('تعذّر استخراج الشوارع');
-    } finally {
-      osmBusy = false;
-    }
-  }
 
   // ---------------------------------------------------------------- إضافة قطعة بالأبعاد
   double lastPlotW = 15, lastPlotL = 20;
@@ -1089,6 +888,218 @@ class AppState extends ChangeNotifier {
       sel = ids;
     });
     _warnOverlap(ids);
+  }
+
+  // ---------------------------------------------------------------- ربط الأبعاد بالرسم
+  void toggleLinkDims() {
+    edit(() => pr.linkDims = !pr.linkDims);
+    say(pr.linkDims
+        ? 'ربط الأبعاد مفعّل: التحجيم يغيّر الأرقام المعروضة معه، وتعديل الأضلاع من الخصائص يغيّر الشكل فعلياً'
+        : 'ربط الأبعاد معطّل: الأرقام المعروضة ثابتة عند التحجيم، وتعديلها من الخصائص يغيّر النص فقط');
+  }
+
+  // ---------------------------------------------------------------- قطعة بثلاثة أضلاع
+  Future<void> threeSidesDlg() async {
+    final v = await ask?.call('قطعة بثلاثة أضلاع (يُحسب الرابع تلقائياً)', [
+      Fld.text('no', 'رقم القطعة', pr.nextNo()),
+      Fld.num('l1', 'الضلع الأيسر (م)', lastPlotL),
+      Fld.num('l2', 'الضلع العلوي (م)', lastPlotW),
+      Fld.num('l3', 'الضلع الأيمن (م)', lastPlotL),
+      const Fld.num('a1', 'الزاوية عند أعلى اليسار (°) — اتركها 90 إن كانت قائمة', 90),
+      const Fld.num('a2', 'الزاوية عند أعلى اليمين (°) — اتركها 90 إن كانت قائمة', 90),
+    ]);
+    if (v == null) return;
+    final pts = threeSidePlot(v['l1'] as double, v['l2'] as double, v['l3'] as double, v['a1'] as double, v['a2'] as double);
+    if (pts == null) {
+      say('هذه المدخلات لا تكوّن شكلاً صحيحاً، تأكد من الأطوال والزوايا (بين 5° و175°)');
+      return;
+    }
+    final bb = boundsOf(pts);
+    final c = vp.s2w(ui.Offset(canvas.width / 2, canvas.height / 2));
+    final dx = c.x - (bb.x0 + bb.x1) / 2, dy = c.y - (bb.y0 + bb.y1) / 2;
+    final moved = pts.map((q) => P(rd(q.x + dx), rd(q.y + dy))).toList();
+    final noTxt = (v['no'] as String).trim();
+    late Plot pl;
+    edit(() {
+      pl = pr.addPlot(moved, no: noTxt.isEmpty ? null : noTxt);
+      sel = {pl.id};
+    });
+    say('الضلع الرابع (الواجهة) = ${fmtNum(pl.edgeLen(3))} م، المساحة ${fmtNum(pl.area)} م²');
+    _warnOverlap({pl.id});
+  }
+
+  // ---------------------------------------------------------------- سهام الاتجاهات
+  void addCompass() {
+    final c = vp.s2w(ui.Offset(canvas.width / 2, canvas.height / 2));
+    final span = canvas.width / vp.k;
+    final len = rd((span / 12).clamp(2.0, 300.0).toDouble());
+    final fs = rd(len / 5);
+    edit(() => sel = {pr.addCompass(P(rd(c.x), rd(c.y)), len, fs).id});
+    say('أُضيفت سهام الاتجاهات. افتح خصائصها لتغيير الطول وحجم الكتابة والدوران');
+  }
+
+  // ---------------------------------------------------------------- تقسيم الأرض
+  double _distToPoly(P q, List<P> pts, bool closed) {
+    double best = double.infinity;
+    final n = pts.length;
+    for (int i = 0; i < (closed ? n : n - 1); i++) {
+      final a = pts[i], b = pts[(i + 1) % n];
+      final dx = b.x - a.x, dy = b.y - a.y;
+      final l2 = dx * dx + dy * dy;
+      final t = l2 < 1e-12 ? 0.0 : (((q.x - a.x) * dx + (q.y - a.y) * dy) / l2).clamp(0.0, 1.0).toDouble();
+      best = m.min(best, q.distTo(P(a.x + dx * t, a.y + dy * t)));
+    }
+    return best;
+  }
+
+  Future<void> subdivideDlg(Plot p) async {
+    final n = p.pts.length;
+    if (n < 3) return;
+    if (!pr.free(p)) return say('القطعة مقفلة');
+    final roads = pr.objs.whereType<Road>().toList();
+    int longest = 0, near = 0;
+    double bl = -1, bd = double.infinity;
+    for (int i = 0; i < n; i++) {
+      if (p.edgeLen(i) > bl) {
+        bl = p.edgeLen(i);
+        longest = i;
+      }
+      final a = p.pts[i], b = p.pts[(i + 1) % n];
+      final mid = P((a.x + b.x) / 2, (a.y + b.y) / 2);
+      for (final r in roads) {
+        final d = _distToPoly(mid, r.pts, r.closed) - r.w / 2;
+        if (d < bd) {
+          bd = d;
+          near = i;
+        }
+      }
+    }
+    final front = (roads.isNotEmpty && bd < 25) ? near : longest;
+    final v = await ask?.call('تقسيم الأرض (${fmtNum(p.area)} م²)', [
+      Fld.choice('front', 'جهة الشارع (الواجهة)', '$front', {
+        for (int i = 0; i < n; i++) '$i': '${p.sideName(i)} — ${fmtNum(p.edgeLen(i))} م',
+      }),
+      Fld.num('area', 'مساحة القطعة المطلوبة (م²)', lastPlotW * lastPlotL),
+      Fld.num('w', 'عرض القطعة على الواجهة (م) — 0 = تلقائي', lastPlotW),
+      const Fld.num('d', 'عمق القطعة (م) — 0 = يُحسب من العرض والمساحة', 0),
+      Fld.choice('mode', 'طريقة توزيع الباقي', 'equal', {
+        'equal': 'قطع متساوية تماماً (يُوزَّع الفرق على الكل)',
+        'exact': 'المساحة المطلوبة بالضبط والباقي قطعة منفصلة',
+      }),
+      Fld.text('no', 'رقم أول قطعة', p.no.isEmpty ? pr.nextNo() : p.no),
+    ]);
+    if (v == null) return;
+    final res = subdivideLand(
+      p.pts,
+      front: int.tryParse(v['front'] as String) ?? front,
+      area: v['area'] as double,
+      width: v['w'] as double,
+      depth: v['d'] as double,
+      equal: v['mode'] == 'equal',
+    );
+    if (res.error != null) return say(res.error!);
+    final ids = <int>{};
+    edit(() {
+      final fill = p.fill, border = p.border, cc = p.circleColor, fs = p.fs;
+      pr.delete([p.id]);
+      int k = int.tryParse((v['no'] as String).trim()) ?? int.parse(pr.nextNo());
+      for (final poly in res.plots) {
+        final q = pr.addPlot(poly.map((e) => P(rd(e.x), rd(e.y))).toList(), no: '${k++}')
+          ..fill = fill
+          ..border = border
+          ..circleColor = cc
+          ..fs = fs;
+        ids.add(q.id);
+      }
+      sel = ids;
+    });
+    say(res.leftover > 0.01
+        ? 'قُسّمت إلى ${res.plots.length} قطعة: كل منها ${fmtNum(res.each)} م² والأخيرة ${fmtNum(res.leftover)} م²'
+        : 'قُسّمت إلى ${res.plots.length} قطعة، مساحة كل منها ${fmtNum(res.each)} م² بالضبط');
+  }
+
+  // ---------------------------------------------------------------- تقسيم قطعة بالرسم
+  /// ابدأ: حدّد قطعة واحدة ثم ارسم عليها شكل القطعة المطلوبة تقريباً.
+  void startSplit() {
+    final ps = selObjs.whereType<Plot>().toList();
+    if (ps.length != 1) return say('حدد قطعة واحدة لتقسيمها');
+    if (!pr.free(ps.first)) return say('القطعة مقفلة');
+    splitTarget = ps.first.id;
+    tool = 'split';
+    draft = [];
+    cursor = null;
+    snapMark = null;
+    say('ارسم شكل القطعة المطلوبة داخل الأرض بنقاطك (3 فأكثر) وابدأ من حد الأرض، ثم اضغط ✓');
+    notifyListeners();
+  }
+
+  Future<void> _splitDlg(List<P> sk) async {
+    Plot? found;
+    for (final o in pr.objs) {
+      if (o is Plot && o.id == splitTarget) found = o;
+    }
+    if (found == null) {
+      say('القطعة المراد تقسيمها لم تعد موجودة');
+      setTool('select');
+      return;
+    }
+    final plot = found;
+    final n = sk.length;
+    final a0 = double.parse(polyArea(sk).toStringAsFixed(2));
+    String sideLbl(int i) => 'من نقطة ${i + 1} إلى ${(i + 1) % n + 1} — ${fmtNum(sk[i].distTo(sk[(i + 1) % n]))} م';
+    final sides = <String, String>{'-1': 'بدون', for (int i = 0; i < n; i++) '$i': sideLbl(i)};
+    final v = await ask?.call('تقسيم بالرسم (الأرض ${fmtNum(plot.area)} م²)', [
+      Fld.num('area', 'مساحة القطعة المطلوبة (م²)', a0),
+      Fld.choice('s1', 'ضلع معلوم الطول (1)', '0', sides),
+      Fld.num('l1', 'طوله (م) — 0 = تجاهل هذا الضلع', double.parse(sk[0].distTo(sk[1]).toStringAsFixed(2))),
+      Fld.choice('s2', 'ضلع معلوم الطول (2) — اختياري', '-1', sides),
+      const Fld.num('l2', 'طوله (م)', 0),
+      const Fld.choice('anchor', 'عند تغيير طول الضلع الأول يثبت', 'start', {
+        'start': 'أول الضلع (النقطة الأولى منه)',
+        'end': 'آخر الضلع (النقطة الثانية منه)',
+        'mid': 'منتصف الضلع (يتمدد للطرفين)',
+      }),
+      Fld.text('no', 'رقم القطعة الجديدة', pr.nextNo()),
+    ]);
+    if (v == null) return;
+    final res = splitByDrawing(
+      plot.pts,
+      sk,
+      area: v['area'] as double,
+      side1: (v['l1'] as double) > 0 ? (int.tryParse(v['s1'] as String) ?? -1) : -1,
+      len1: v['l1'] as double,
+      side2: (v['l2'] as double) > 0 ? (int.tryParse(v['s2'] as String) ?? -1) : -1,
+      len2: v['l2'] as double,
+      anchor: v['anchor'] as String,
+    );
+    if (res.error != null) return say(res.error!);
+    final ids = <int>{};
+    edit(() {
+      final fill = plot.fill, border = plot.border, cc = plot.circleColor, fs = plot.fs, plain = plot.plain, oldNo = plot.no;
+      pr.delete([plot.id]);
+      Plot mk(List<P> poly, String no) => pr.addPlot(poly.map((e) => P(rd(e.x), rd(e.y))).toList(), no: no)
+        ..fill = fill
+        ..border = border
+        ..circleColor = cc
+        ..fs = fs
+        ..plain = plain;
+      final noTxt = (v['no'] as String).trim();
+      final piece = mk(res.piece, noTxt.isEmpty ? pr.nextNo() : noTxt);
+      ids.add(piece.id);
+      bool first = true;
+      for (final r in res.rest) {
+        mk(r, first ? oldNo : pr.nextNo());
+        first = false;
+      }
+      sel = ids;
+    });
+    draft = [];
+    splitTarget = null;
+    tool = 'select';
+    final sidesTxt = [for (int i = 0; i < res.piece.length; i++) fmtNum(res.piece[i].distTo(res.piece[(i + 1) % res.piece.length]))].join(' • ');
+    final restTxt = res.rest.isEmpty ? 'لا باقٍ' : res.rest.map((r) => '${fmtNum(polyArea(r))} م²').join(' + ');
+    say('القطعة الجديدة ${fmtNum(polyArea(res.piece))} م²، أضلاعها: $sidesTxt م — الباقي: $restTxt');
+    notifyListeners();
   }
 
   Future<void> alignDlg() async {
