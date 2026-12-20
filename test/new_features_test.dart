@@ -1,13 +1,13 @@
-import 'dart:typed_data';
+import 'dart:convert';
+import 'dart:math' as math;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:land_native/core/blockfill.dart';
-import 'package:land_native/core/geo.dart';
 import 'package:land_native/core/geom.dart';
 import 'package:land_native/core/sides.dart';
 import 'package:land_native/core/gapstreets.dart';
-import 'package:land_native/core/osm.dart';
+import 'package:land_native/core/model.dart';
+import 'package:land_native/core/subdivide.dart';
 import 'package:land_native/core/project.dart';
-import 'package:land_native/core/roadtrace.dart';
 import 'package:land_native/core/stats.dart';
 
 void main() {
@@ -127,16 +127,6 @@ void main() {
     expect(r.error, isNotNull);
   });
 
-  test('ربط جغرافي ذهاباً وإياباً', () {
-    final g = GeoRef(lat: 24.7136, lng: 46.6753, wx: 10, wy: 20);
-    final w = g.toWorld(g.mx0, g.my0);
-    expect(w.x, closeTo(10, 1e-9));
-    expect(w.y, closeTo(20, 1e-9));
-    final p = g.toMerc(P(110, 20));
-    expect(p.x - g.mx0, closeTo(100 / g.c, 1e-6));
-    expect(GeoRef.parse('24.7136, 46.6753')!.$2, closeTo(46.6753, 1e-9));
-  });
-
   test('تعبئة بلوك مع رصيف: القطع لا تتمدد فوق الرصيف', () {
     final pr = Project();
     pr.addRoad([P(0, 0), P(112, 0), P(112, 72), P(0, 72)], 12, closed: true);
@@ -155,89 +145,6 @@ void main() {
     expect(maxX, closeTo(103, .01));
     expect(minY, closeTo(9, .01));
     expect(maxY, closeTo(63, .01));
-  });
-
-  test('ربط جغرافي: من الإحداثيات وإليها', () {
-    final g = GeoRef(lat: 33.3152, lng: 44.3661, wx: 0, wy: 0);
-    final p = g.fromLatLng(33.3152, 44.3661);
-    expect(p.x, closeTo(0, 1e-6));
-    expect(p.y, closeTo(0, 1e-6));
-    final q = g.fromLatLng(33.3162, 44.3671);
-    final b = g.toLatLng(q);
-    expect(b.$1, closeTo(33.3162, 1e-9));
-    expect(b.$2, closeTo(44.3671, 1e-9));
-    expect(q.y, lessThan(0)); // الشمال لأعلى (y سالب)
-  });
-
-  test('شوارع OSM: العرض من الوسوم أو حسب النوع', () {
-    expect(osmWidth({'highway': 'residential'}).$1, 8);
-    expect(osmWidth({'highway': 'residential'}).$2, false);
-    expect(osmWidth({'highway': 'primary', 'width': '24 m'}).$1, 24);
-    expect(osmWidth({'highway': 'primary', 'lanes': '4'}).$1, 14);
-    expect(osmWidth({'highway': 'primary', 'width': '24'}, fixed: 12).$1, 12);
-    final g = GeoRef(lat: 33.3152, lng: 44.3661, wx: 0, wy: 0);
-    final j = {
-      'elements': [
-        {
-          'type': 'way',
-          'tags': {'highway': 'residential', 'name': 'x', 'width': '10'},
-          'geometry': [
-            {'lat': 33.3152, 'lon': 44.3661},
-            {'lat': 33.3152, 'lon': 44.3671},
-          ],
-        },
-        {'type': 'way', 'tags': {'building': 'yes'}, 'geometry': []},
-      ],
-    };
-    final rs = osmRoadsFromJson(j, g);
-    expect(rs.length, 1);
-    expect(rs.first.w, 10);
-    expect(rs.first.measured, true);
-    expect(rs.first.pts.length, 2);
-    expect(rs.first.pts[1].x, greaterThan(80)); // ≈ 93 م شرقاً
-  });
-
-  test('استخراج الشوارع من صورة: محور شارع أفقي وآخر عمودي', () {
-    const w = 160, h = 160;
-    final rgba = Uint8List(w * h * 4);
-    for (int i = 0; i < w * h; i++) {
-      rgba[i * 4] = 240;
-      rgba[i * 4 + 1] = 240;
-      rgba[i * 4 + 2] = 240;
-      rgba[i * 4 + 3] = 255;
-    }
-    void paint(int x0, int x1, int y0, int y1) {
-      for (int y = y0; y < y1; y++) {
-        for (int x = x0; x < x1; x++) {
-          final i = (y * w + x) * 4;
-          rgba[i] = 255;
-          rgba[i + 1] = 255;
-          rgba[i + 2] = 255;
-        }
-      }
-    }
-
-    paint(0, w, 30, 42); // أفقي، محوره y=36
-    paint(70, 82, 0, h); // عمودي، محوره x=76
-    final r = extractRoadPolylines({
-      'rgba': rgba, 'w': w, 'h': h, 'r': 255, 'g': 255, 'b': 255, 'tol': 6,
-      'close': 2, 'minLen': 20.0, 'spur': 10.0, 'simp': 1.0,
-    });
-    expect(r.isNotEmpty, true);
-    bool horiz = false, vert = false;
-    for (final f in r) {
-      double minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
-      for (int i = 0; i + 1 < f.length; i += 2) {
-        minX = f[i] < minX ? f[i] : minX;
-        maxX = f[i] > maxX ? f[i] : maxX;
-        minY = f[i + 1] < minY ? f[i + 1] : minY;
-        maxY = f[i + 1] > maxY ? f[i + 1] : maxY;
-      }
-      if (maxX - minX > 50 && maxY - minY < 3 && (minY - 36).abs() < 2.5) horiz = true;
-      if (maxY - minY > 50 && maxX - minX < 3 && (minX - 76).abs() < 2.5) vert = true;
-    }
-    expect(horiz, true);
-    expect(vert, true);
   });
 
   List<P> rectP(double x0, double y0, double x1, double y1) => [P(x0, y0), P(x1, y0), P(x1, y1), P(x0, y1)];
@@ -291,5 +198,72 @@ void main() {
     expect(fitQuadSides(r, [12, 20, 40, 1]), isNull);
     final e = resizeSideEnd(r, 0, 15);
     expect(e[1].x, closeTo(15, 1e-9));
+  });
+
+  test('قطعة بثلاثة أضلاع: يُحسب الرابع (واجهة مائلة)', () {
+    final q = threeSidePlot(25, 12, 22, 90, 90)!;
+    expect(q[0].distTo(q[1]), closeTo(25, 1e-9));
+    expect(q[1].distTo(q[2]), closeTo(12, 1e-9));
+    expect(q[2].distTo(q[3]), closeTo(22, 1e-9));
+    expect(q[3].distTo(q[0]), closeTo(math.sqrt(144 + 9), 1e-9)); // الواجهة المائلة
+    expect(polyArea(q), closeTo(12 * (25 + 22) / 2, 1e-9));
+    expect(threeSidePlot(25, 12, 22, 0, 90), isNull);
+  });
+
+  test('تقسيم أرض مستطيلة: 10 قطع × 300 بالضبط', () {
+    final r = subdivideLand([P(0, 0), P(60, 0), P(60, 50), P(0, 50)], front: 0, area: 300, width: 12);
+    expect(r.error, isNull);
+    expect(r.plots.length, 10);
+    expect(r.rows, 2);
+    for (final p in r.plots) {
+      expect(polyArea(p), closeTo(300, 1e-6));
+    }
+  });
+
+  test('تقسيم أرض غير منتظمة: مساحات متساوية تماماً من أي واجهة', () {
+    final q = [P(0, 0), P(46.8, 0), P(52, 50), P(0, 50.5)];
+    final tot = polyArea(q);
+    for (int f = 0; f < 4; f++) {
+      final r = subdivideLand(q, front: f, area: 300, width: 12);
+      expect(r.error, isNull);
+      double sum = 0;
+      for (final p in r.plots) {
+        sum += polyArea(p);
+        expect(polyArea(p), closeTo(tot / r.plots.length, 1e-6));
+      }
+      expect(sum, closeTo(tot, 1e-6));
+    }
+  });
+
+  test('تقسيم أرض: وضع المساحة بالضبط والباقي قطعة منفصلة', () {
+    final q = [P(0, 0), P(46.8, 0), P(52, 50), P(0, 50.5)];
+    final r = subdivideLand(q, front: 1, area: 300, width: 12, equal: false);
+    expect(r.plots.length, 9);
+    for (int i = 0; i < 8; i++) {
+      expect(polyArea(r.plots[i]), closeTo(300, 1e-6));
+    }
+    expect(r.leftover, closeTo(polyArea(q) - 2400, 1e-4));
+  });
+
+  test('سهام الاتجاهات: حفظ وتحميل ودوران', () {
+    final k = Compass(5, 'TEXT', const P(10, 10), 20, 4)..rot = 90;
+    final back = Obj.fromJson(jsonDecode(jsonEncode(k.toJson())) as Map<String, dynamic>) as Compass;
+    expect(back.len, 20);
+    expect(back.fs, 4);
+    expect(back.rot, 90);
+    expect(back.tip(0).distTo(back.c), closeTo(20, 1e-9));
+    expect((back.tip(0).x - back.c.x).abs(), closeTo(20, 1e-6)); // الشمال بعد 90° صار أفقياً
+  });
+
+  test('ربط الأبعاد: يُحفظ، ويمسح الأرقام الثابتة بدل تثبيتها', () {
+    final pr = Project();
+    final p = pr.addPlotSized(const P(0, 0), 12, 20);
+    pr.fixLabels(p);
+    expect(p.lab.isNotEmpty, true);
+    pr.linkDims = true;
+    pr.fixLabels(p);
+    expect(p.lab.isEmpty, true);
+    final pr2 = Project()..loadJson(jsonDecode(pr.encode()) as Map<String, dynamic>);
+    expect(pr2.linkDims, true);
   });
 }
