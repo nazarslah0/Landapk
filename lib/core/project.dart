@@ -21,6 +21,7 @@ class PageSetup {
   bool titleBlock = false;
   bool north = false;
   bool bar = false;
+  bool legend = false; // مفتاح الخريطة (النمط العاجي)
 
   double get wMm => landscape ? kSizes[size]![1] : kSizes[size]![0];
   double get hMm => landscape ? kSizes[size]![0] : kSizes[size]![1];
@@ -38,9 +39,10 @@ class PageSetup {
     ..frame = frame
     ..titleBlock = titleBlock
     ..north = north
-    ..bar = bar;
+    ..bar = bar
+    ..legend = legend;
 
-  Map<String, dynamic> toJson() => {'s': size, 'l': landscape, 'sc': scale, 'ox': ox, 'oy': oy, 'fr': frame, 'tb': titleBlock, 'no': north, 'ba': bar};
+  Map<String, dynamic> toJson() => {'s': size, 'l': landscape, 'sc': scale, 'ox': ox, 'oy': oy, 'fr': frame, 'tb': titleBlock, 'no': north, 'ba': bar, 'lg': legend};
   static PageSetup fromJson(Map<String, dynamic> j) => PageSetup()
     ..size = (j['s'] ?? 'A3') as String
     ..landscape = j['l'] != false
@@ -50,7 +52,8 @@ class PageSetup {
     ..frame = j['fr'] != false
     ..titleBlock = j['tb'] == true
     ..north = j['no'] == true
-    ..bar = j['ba'] == true;
+    ..bar = j['ba'] == true
+    ..legend = j['lg'] == true;
 }
 
 class CornerParams {
@@ -86,6 +89,11 @@ class Project {
   bool showPaper = true;
   /// ربط الأبعاد بالرسم: عند التفعيل تتبع الأرقام المعروضة الأبعاد الفعلية عند التحجيم، وتعدّل الخصائص الأبعاد فعلياً.
   bool linkDims = false;
+  /// نمط الإخراج: 'classic' الهندسي الحالي، 'ivory' العاجي (رصيف طابوق + أسفلت + أشجار + لوحة جانبية).
+  String style = 'classic';
+  bool autoTrees = true; // أشجار تلقائية على الأرصفة (النمط العاجي)
+  double treeGap = 30; // المسافة بين الأشجار (م)
+  double dimScale = 1.3; // تكبير أرقام الأبعاد عند الإخراج
   Map<String, String> images = {}; // key -> base64
   Map<String, dynamic> snapCfg = {};
 
@@ -168,7 +176,7 @@ class Project {
       'next': nextId,
       'pal': pal,
       'snap': snapCfg,
-      'opt': {'bw': printBW, 'sn': streetNames, 'st': stickRoad, 'paper': showPaper, 'sa': showArea, 'se': showEdges, 'ld': linkDims},
+      'opt': {'bw': printBW, 'sn': streetNames, 'st': stickRoad, 'paper': showPaper, 'sa': showArea, 'se': showEdges, 'ld': linkDims, 'sty': style, 'at': autoTrees, 'tg': treeGap, 'ds': dimScale},
       if (withImages) 'images': {for (final k in used) if (images[k] != null) k: images[k]},
     };
   }
@@ -200,6 +208,10 @@ class Project {
       showArea = o['sa'] != false;
       showEdges = o['se'] != false;
       linkDims = o['ld'] == true;
+      style = o['sty'] == 'ivory' ? 'ivory' : 'classic';
+      autoTrees = o['at'] != false;
+      treeGap = ((o['tg'] ?? 30) as num).toDouble().clamp(8.0, 200.0).toDouble();
+      dimScale = ((o['ds'] ?? 1.3) as num).toDouble().clamp(0.8, 3.0).toDouble();
     }
     if (j['images'] is Map) (j['images'] as Map).forEach((k, v) => images[k.toString()] = v.toString());
   }
@@ -453,6 +465,12 @@ class Project {
     final k = Compass(newId(), 'TEXT', c, len, fs);
     objs.add(k);
     return k;
+  }
+
+  Tree addTree(P c, double r) {
+    final t = Tree(newId(), 'TEXT', c, r);
+    objs.add(t);
+    return t;
   }
 
   Dim addDim(P a, P b, double off) {

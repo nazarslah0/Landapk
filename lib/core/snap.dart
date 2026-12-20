@@ -36,7 +36,7 @@ SnapRes snapPoint(Project pr, P raw, double tol, SnapOpts o, {P? from, Set<int> 
     }
 
     for (final ob in pr.objs) {
-      if (skip.contains(ob.id) || !pr.live(ob) || ob is ImageObj || ob is TextObj || ob is Compass) continue;
+      if (skip.contains(ob.id) || !pr.live(ob) || ob is ImageObj || ob is TextObj || ob is Compass || ob is Tree) continue;
       for (final v in ob.verts) {
         tryP(v, 'end');
       }

@@ -128,6 +128,9 @@ abstract class Obj {
           ..rot = ((j['rot'] ?? 0) as num).toDouble()
           ..color = (j['col'] as num?)?.toInt();
         break;
+      case 'tree':
+        o = Tree(id, ly, P.fromJson(j['c']), ((j['r'] ?? 2.5) as num).toDouble());
+        break;
       case 'img':
         o = ImageObj(id, ly, (j['key'] ?? '') as String, P.fromJson(j['c']), (j['w'] as num).toDouble(), (j['h'] as num).toDouble())
           ..rot = ((j['rot'] ?? 0) as num).toDouble()
@@ -588,6 +591,41 @@ class Compass extends Obj {
     j['fs'] = rd(fs);
     if (rot != 0) j['rot'] = rd(rot);
     if (color != null) j['col'] = color;
+    return j;
+  }
+}
+
+/// شجرة يدوية (تظهر في نمط الإخراج العاجي؛ في النمط الهندسي دائرة خضراء بسيطة).
+class Tree extends Obj {
+  P c;
+  double r; // نصف قطر التاج (م)
+  Tree(super.id, super.layer, this.c, this.r);
+  @override
+  String get kind => 'tree';
+  @override
+  List<P> get verts => [c];
+  @override
+  Box get bounds => Box(c.x - r, c.y - r, c.x + r, c.y + r);
+  @override
+  Tree clone() => Tree(id, layer, c, r)
+    ..hidden = hidden
+    ..locked = locked;
+  @override
+  void apply(Xf t) {
+    c = t.apply(c);
+    r *= t.scaleFactor;
+  }
+
+  @override
+  List<List<P>> get segs => const [];
+  @override
+  bool hit(P q, double tol) => q.distTo(c) <= r + tol;
+  @override
+  Map<String, dynamic> toJson() {
+    final j = <String, dynamic>{};
+    _base(j);
+    j['c'] = c.toJson();
+    j['r'] = rd(r);
     return j;
   }
 }

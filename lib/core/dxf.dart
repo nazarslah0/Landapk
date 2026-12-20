@@ -126,6 +126,13 @@ String projectToDxf(Project pr) {
       g(20, _f(-o.c.y));
       g(30, 0);
       g(40, _f(o.r));
+    } else if (o is Tree) {
+      g(0, 'CIRCLE');
+      g(8, L);
+      g(10, _f(o.c.x));
+      g(20, _f(-o.c.y));
+      g(30, 0);
+      g(40, _f(o.r));
     } else if (o is Dim) {
       final l = o.line;
       poly(L, [o.a, l[0], l[1], o.b], false);

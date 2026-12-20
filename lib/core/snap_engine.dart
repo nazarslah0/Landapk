@@ -110,7 +110,7 @@ class SnapEngine {
       if (b.ids.any(excluded.contains)) movingBlock.add(b);
     }
     for (final o in pr.objs) {
-      if (excluded.contains(o.id) || !pr.live(o) || o is ImageObj || o is TextObj || o is Compass || o is Dim) continue;
+      if (excluded.contains(o.id) || !pr.live(o) || o is ImageObj || o is TextObj || o is Compass || o is Tree || o is Dim) continue;
       if (o is Road) {
         for (final p in o.pts) {
           addPt(p, o.id, true);
@@ -144,7 +144,7 @@ class SnapEngine {
   static Features featuresOf(Project pr, Set<int> ids) {
     final f = Features();
     for (final o in pr.objsOf(ids)) {
-      if (o is ImageObj || o is TextObj || o is Compass) continue;
+      if (o is ImageObj || o is TextObj || o is Compass || o is Tree) continue;
       f.pts.addAll(o.verts);
       for (final sg in o.segs) {
         f.segs.add(sg);
