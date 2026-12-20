@@ -58,6 +58,7 @@ void showMoreTools(BuildContext context, AppState a) {
             _item(c, Icons.grid_view, 'مولّد قطع (شبكة)', a.gridDlg),
             _item(c, Icons.pin_outlined, 'ترقيم القطع تلقائياً', a.renumber),
             _item(c, Icons.change_history, 'قطعة بثلاثة أضلاع (يُحسب الرابع)', a.threeSidesDlg, sub: 'أدخل ثلاثة أطوال مع الزاويتين، فتُبنى القطعة وتُحسب الواجهة المائلة'),
+            _item(c, Icons.park, 'شجرة', a.addTree, sub: 'للإخراج العاجي؛ الأشجار على الأرصفة تُضاف تلقائياً من إعدادات المخطط'),
             _item(c, Icons.explore, 'سهام الاتجاهات (شمال/جنوب/شرق/غرب)', a.addCompass, sub: 'ضغطة واحدة؛ الطول وحجم الكتابة والدوران من الخصائص'),
             _item(c, Icons.link, a.pr.linkDims ? 'ربط الأبعاد بالرسم: مفعّل' : 'ربط الأبعاد بالرسم: معطّل', a.toggleLinkDims, sub: 'عند التفعيل تتبع الأبعاد المعروضة التحجيم، وتعديل الأضلاع من الخصائص يغيّر الشكل فعلياً'),
             _item(c, Icons.add_photo_alternate_outlined, 'إضافة صورة مرجعية', a.addImageFromPicker),
@@ -540,6 +541,32 @@ void showPageSettings(BuildContext context, AppState a) {
                 SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('أسماء الشوارع'), value: a.pr.streetNames, onChanged: (v) => a.setOpt(() => a.pr.streetNames = v)),
                 SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('التصاق الرصيف بالشارع'), value: a.pr.stickRoad, onChanged: (v) => a.setOpt(() => a.pr.stickRoad = v)),
                 SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('أبيض وأسود للطباعة'), value: a.pr.printBW, onChanged: (v) => a.setOpt(() => a.pr.printBW = v)),
+                const Divider(),
+                Text('نمط الإخراج', style: Theme.of(c).textTheme.titleSmall),
+                const SizedBox(height: 6),
+                SegmentedButton<String>(
+                  segments: const [
+                    ButtonSegment(value: 'classic', label: Text('هندسي أزرق'), icon: Icon(Icons.grid_on)),
+                    ButtonSegment(value: 'ivory', label: Text('عاجي'), icon: Icon(Icons.map_outlined)),
+                  ],
+                  selected: {a.pr.style},
+                  onSelectionChanged: (v) => a.setOpt(() => a.pr.style = v.first),
+                ),
+                if (a.pr.style == 'ivory') ...[
+                  SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('لوحة جانبية: الاسم + البوصلة + مفتاح الخريطة'), value: pg.legend, onChanged: (v) => a.setPage((p) => p.legend = v)),
+                  SwitchListTile(contentPadding: EdgeInsets.zero, title: const Text('أشجار تلقائية على الأرصفة'), value: a.pr.autoTrees, onChanged: (v) => a.setOpt(() => a.pr.autoTrees = v)),
+                  if (a.pr.autoTrees) ...[
+                    Text('المسافة بين الأشجار: ${a.pr.treeGap.round()} م'),
+                    Slider(value: a.pr.treeGap.clamp(8.0, 200.0), min: 8, max: 200, onChanged: (v) => a.setOpt(() => a.pr.treeGap = v.roundToDouble())),
+                  ],
+                ],
+                Text('حجم أرقام الأبعاد عند الإخراج: ×${a.pr.dimScale.toStringAsFixed(1)}'),
+                Slider(value: a.pr.dimScale.clamp(0.8, 3.0), min: 0.8, max: 3.0, divisions: 22, onChanged: (v) => a.setOpt(() => a.pr.dimScale = double.parse(v.toStringAsFixed(1)))),
+                Row(children: [
+                  Expanded(child: OutlinedButton.icon(onPressed: a.autoFitPage, icon: const Icon(Icons.auto_fix_high), label: const Text('ضبط تلقائي للورقة'))),
+                  const SizedBox(width: 8),
+                  Expanded(child: FilledButton.tonalIcon(onPressed: () => _showPreview(context, a), icon: const Icon(Icons.visibility), label: const Text('معاينة الإخراج'))),
+                ]),
                 ListTile(contentPadding: EdgeInsets.zero, leading: const Icon(Icons.control_camera), title: const Text('إعدادات المغناطيس'), onTap: () => showSnapSettings(context, a)),
                 const SizedBox(height: 8),
                 OutlinedButton.icon(onPressed: a.fitPaper, icon: const Icon(Icons.crop_landscape), label: const Text('عرض الورقة كاملة')),
@@ -555,11 +582,8 @@ void showPalette(BuildContext context, AppState a) {
       (c) => ListenableBuilder(
             listenable: a,
             builder: (c, _) {
-              final base = a.pr.printBW ? Pal.bw : Pal.light;
-              Color cur(String k) {
-                final p = base.withOverrides(a.pr.pal);
-                return {'plotF': p.plotF, 'plotB': p.plotB, 'stF': p.stF, 'stB': p.stB, 'swF': p.swF, 'swB': p.swB, 'text': p.text}[k]!;
-              }
+              final base = a.pr.printBW ? Pal.bw : (a.pr.style == 'ivory' ? Pal.ivory : Pal.light);
+              Color cur(String k) => base.withOverrides(a.pr.pal).byKey(k);
 
               return ListView(shrinkWrap: true, children: [
                 Padding(padding: const EdgeInsets.symmetric(horizontal: 16), child: Text('الألوان', style: Theme.of(c).textTheme.titleMedium)),
@@ -644,4 +668,20 @@ void showStats(BuildContext context, AppState a) {
               ],
             ],
           ]));
+}
+
+Future<void> _showPreview(BuildContext context, AppState a) async {
+  final nav = Navigator.of(context, rootNavigator: true);
+  final im = await a.previewImage();
+  if (!context.mounted) return;
+  await showDialog<void>(
+    context: context,
+    builder: (c) => Dialog.fullscreen(
+      child: Scaffold(
+        appBar: AppBar(title: const Text('معاينة الإخراج'), leading: IconButton(icon: const Icon(Icons.close), onPressed: () => nav.pop())),
+        body: InteractiveViewer(maxScale: 8, child: Center(child: RawImage(image: im, fit: BoxFit.contain))),
+      ),
+    ),
+  );
+  im.dispose();
 }

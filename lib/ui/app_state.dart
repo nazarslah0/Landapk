@@ -17,6 +17,7 @@ import '../core/snap_engine.dart';
 import '../core/stats.dart';
 import '../core/subdivide.dart';
 import '../render/export.dart';
+import '../render/ivory.dart' show contentBox, fitPage, kPanelMm;
 import '../render/palette.dart';
 import '../render/scene.dart';
 import 'dialogs.dart';
@@ -93,7 +94,7 @@ class AppState extends ChangeNotifier {
     return base.withOverrides(pr.pal);
   }
 
-  Pal get exportPal => (pr.printBW ? Pal.bw : Pal.light).withOverrides(pr.pal);
+  Pal get exportPal => (pr.printBW ? Pal.bw : (pr.style == 'ivory' ? Pal.ivory : Pal.light)).withOverrides(pr.pal);
 
   void say(String s) {
     toast = s;
@@ -926,6 +927,38 @@ class AppState extends ChangeNotifier {
     });
     say('الضلع الرابع (الواجهة) = ${fmtNum(pl.edgeLen(3))} م، المساحة ${fmtNum(pl.area)} م²');
     _warnOverlap({pl.id});
+  }
+
+  // ---------------------------------------------------------------- أشجار والإخراج العاجي
+  void addTree() {
+    final c = vp.s2w(ui.Offset(canvas.width / 2, canvas.height / 2));
+    edit(() => sel = {pr.addTree(P(rd(c.x), rd(c.y)), 2.5).id});
+    say('أُضيفت شجرة؛ اسحبها لمكانها وغيّر حجمها من مقابض التحجيم');
+  }
+
+  /// يختار المقياس المناسب ويوسّط المحتوى على الورقة (مع ترك مكان للوحة الجانبية في النمط العاجي).
+  void autoFitPage() {
+    final bx = contentBox(pr);
+    if (bx == null) {
+      say('لا يوجد محتوى لضبط الورقة');
+      return;
+    }
+    final pg = pr.page;
+    final panel = (pr.style == 'ivory' && pg.legend) ? kPanelMm + 6 : 0.0;
+    final f = fitPage(bx, pg.wMm, pg.hMm, panelMm: panel);
+    pr.pushUndo();
+    pg.scale = f.scale;
+    pg.ox = rd(f.ox);
+    pg.oy = rd(f.oy);
+    changed();
+    fitPaper();
+    say('ضُبطت الورقة: المقياس 1:${f.scale.round()}');
+  }
+
+  /// معاينة الإخراج بدقة منخفضة (كما سيظهر في PNG/PDF).
+  Future<ui.Image> previewImage({double dpi = 90}) async {
+    await imgs.ensure(pr);
+    return renderSheet(pr, exportPal, imgs, dpi: dpi);
   }
 
   // ---------------------------------------------------------------- سهام الاتجاهات

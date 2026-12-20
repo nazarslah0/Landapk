@@ -15,7 +15,11 @@ class IoService {
   static Future<String?> save(String name, Uint8List bytes) async {
     try {
       final r = await FilePicker.platform.saveFile(dialogTitle: 'حفظ', fileName: name, bytes: bytes, type: FileType.any);
-      if (r != null) return r;
+      if (r != null) {
+        // على سطح المكتب (ويندوز/لينكس/ماك) يعيد المنتقي المسار فقط دون كتابة الملف
+        if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) await File(r).writeAsBytes(bytes);
+        return r;
+      }
     } catch (_) {}
     // احتياط: مجلد التطبيق
     try {
