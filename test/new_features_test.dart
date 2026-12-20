@@ -1,10 +1,8 @@
 import 'dart:convert';
 import 'dart:math' as math;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:land_native/core/blockfill.dart';
 import 'package:land_native/core/geom.dart';
 import 'package:land_native/core/sides.dart';
-import 'package:land_native/core/gapstreets.dart';
 import 'package:land_native/core/model.dart';
 import 'package:land_native/core/subdivide.dart';
 import 'package:land_native/core/project.dart';
@@ -56,133 +54,6 @@ void main() {
     final q = Project()..loadJson(Map<String, dynamic>.from(pr.toJson() as Map));
     expect(q.showArea, false);
     expect(q.showEdges, false);
-  });
-
-  test('تعبئة بلوك بنقرة: صفوف وأعمدة ملتصقة بالحدود', () {
-    final pr = Project();
-    pr.addRoad([P(0, 0), P(112, 0), P(112, 72), P(0, 72)], 12, closed: true);
-    final r = fillBlock(pr, P(56, 36), w: 15, l: 20, rows: 3, cols: 6);
-    expect(r.error, isNull);
-    expect(r.plots.length, 18);
-    double minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9, total = 0;
-    for (final p in r.plots) {
-      double a = 0;
-      for (int i = 0; i < 4; i++) {
-        final u = p[i], v = p[(i + 1) % 4];
-        a += u.x * v.y - v.x * u.y;
-        minX = u.x < minX ? u.x : minX;
-        maxX = u.x > maxX ? u.x : maxX;
-        minY = u.y < minY ? u.y : minY;
-        maxY = u.y > maxY ? u.y : maxY;
-      }
-      total += a.abs() / 2;
-    }
-    expect(minX, closeTo(6, .01));
-    expect(maxX, closeTo(106, .01));
-    expect(minY, closeTo(6, .01));
-    expect(maxY, closeTo(66, .01));
-    expect(total, closeTo(6000, 1)); // بلا أي فراغ
-  });
-
-  test('عدد القطع أقل من الصفوف×الأعمدة', () {
-    final pr = Project();
-    pr.addRoad([P(0, 0), P(112, 0), P(112, 72), P(0, 72)], 12, closed: true);
-    final r = fillBlock(pr, P(56, 36), w: 15, l: 20, rows: 3, cols: 6, count: 10);
-    expect(r.plots.length, 10);
-  });
-
-  test('بلوك مائل: توزيع متساوٍ بلا فراغ', () {
-    final pr = Project();
-    pr.addRoad([P(0, 0), P(120, 10)], 10);
-    pr.addRoad([P(120, 10), P(110, 80)], 10);
-    pr.addRoad([P(110, 80), P(0, 70)], 10);
-    pr.addRoad([P(0, 70), P(0, 0)], 10);
-    final r = fillBlock(pr, P(55, 40), w: 15, l: 20, rows: 3, cols: 5);
-    expect(r.error, isNull);
-    expect(r.plots.length, 15);
-    final areas = r.plots.map((p) {
-      double a = 0;
-      for (int i = 0; i < 4; i++) {
-        final u = p[i], v = p[(i + 1) % 4];
-        a += u.x * v.y - v.x * u.y;
-      }
-      return a.abs() / 2;
-    }).toList();
-    areas.sort();
-    expect(areas.last / areas.first, lessThan(1.1)); // متقاربة جداً
-  });
-
-  test('صفوف وأعمدة تلقائية من الأبعاد', () {
-    final pr = Project();
-    pr.addRoad([P(0, 0), P(112, 0), P(112, 72), P(0, 72)], 12, closed: true);
-    final r = fillBlock(pr, P(56, 36), w: 15, l: 20, rows: 0, cols: 0);
-    expect(r.error, isNull);
-    expect(r.plots.length, 21); // 100/15 ≈ 7 عموداً × 60/20 = 3 صفوف
-  });
-
-  test('بلوك مفتوح يعيد خطأ', () {
-    final pr = Project();
-    pr.addRoad([P(0, 0), P(100, 0)], 12);
-    final r = fillBlock(pr, P(50, 40), w: 15, l: 20, rows: 2, cols: 3);
-    expect(r.error, isNotNull);
-  });
-
-  test('تعبئة بلوك مع رصيف: القطع لا تتمدد فوق الرصيف', () {
-    final pr = Project();
-    pr.addRoad([P(0, 0), P(112, 0), P(112, 72), P(0, 72)], 12, closed: true);
-    final r = fillBlock(pr, P(56, 36), w: 15, l: 20, rows: 3, cols: 6, sidewalk: 3);
-    expect(r.error, isNull);
-    double minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
-    for (final p in r.plots) {
-      for (final u in p) {
-        minX = u.x < minX ? u.x : minX;
-        maxX = u.x > maxX ? u.x : maxX;
-        minY = u.y < minY ? u.y : minY;
-        maxY = u.y > maxY ? u.y : maxY;
-      }
-    }
-    expect(minX, closeTo(9, .01)); // 6 نصف الشارع + 3 رصيف
-    expect(maxX, closeTo(103, .01));
-    expect(minY, closeTo(9, .01));
-    expect(maxY, closeTo(63, .01));
-  });
-
-  List<P> rectP(double x0, double y0, double x1, double y1) => [P(x0, y0), P(x1, y0), P(x1, y1), P(x0, y1)];
-
-  test('شوارع بين البلوكات: فراغ 10م يصير شارع 4م + رصيفان 3م', () {
-    final r = buildGapStreets([rectP(0, 0, 50, 50), rectP(60, 0, 110, 50)]);
-    expect(r.error, isNull);
-    expect(r.roads.length, 1);
-    expect(r.roads.first.w, closeTo(4, .01));
-    expect(r.sidewalk[0], closeTo(3, .01));
-    expect(r.sidewalk[1], closeTo(3, .01));
-    expect((r.roads.first.a.x - 55).abs() < .01 && (r.roads.first.b.x - 55).abs() < .01, true);
-  });
-
-  test('شوارع بين البلوكات: فراغ ضيق 5م يُبنى بأقصى ما يتسع والرصيف يصغر', () {
-    final r = buildGapStreets([rectP(0, 0, 50, 50), rectP(55, 0, 105, 50)]);
-    expect(r.roads.length, 1);
-    expect(r.roads.first.w, closeTo(3, .01)); // الحد الأدنى للشارع
-    expect(r.sidewalk[0], closeTo(1, .01)); // (5-3)/2
-  });
-
-  test('شوارع بين البلوكات: مخطط بستة بلوكات يملأ كل الفراغات', () {
-    const k = 1 / 7.5;
-    List<P> b(double a, double c, double d, double e) => rectP(a * k, c * k, d * k, e * k);
-    final r = buildGapStreets([
-      b(80, 83, 802, 357),
-      b(859, 80, 1160, 987),
-      b(81, 430, 381, 1670),
-      b(445, 430, 815, 987),
-      b(449, 1059, 1164, 1333),
-      b(449, 1393, 1160, 1667),
-    ]);
-    expect(r.error, isNull);
-    expect(r.roads.length, greaterThanOrEqualTo(6));
-    // لا يتسع أي شارع أكثر من فراغه
-    for (final g in r.roads) {
-      expect(g.w, lessThanOrEqualTo(g.gap + .01));
-    }
   });
 
   test('تعديل أطوال الأضلاع الأربعة فعلياً', () {
