@@ -47,7 +47,8 @@ String exportSvg(Project pr, Pal pal) {
         "dominant-baseline='central' direction='rtl'${bold ? " font-weight='bold'" : ''}$rot>${_esc(s)}</text>");
   }
 
-  final roads = pr.objs.whereType<Road>().where(pr.live).toList();
+  final arcs = blockArcs(pr);
+  final roads = pr.objs.whereType<Road>().where(pr.live).map((r) => roadForRender(r, arcs)).toList();
   String roadEl(Road r, double w, Color col) {
     final tag = r.closed ? 'polygon' : 'polyline';
     return "<$tag points='${_pts(r.pts)}' fill='none' stroke='${_hex(col)}' stroke-width='${_n(w)}' stroke-linejoin='miter' stroke-miterlimit='4'/>";
@@ -66,7 +67,7 @@ String exportSvg(Project pr, Pal pal) {
         sb.writeln("<polygon points='${_pts(oh)}' fill='${_hex(Color(b.color ?? pal.swF.toARGB32()))}' stroke='${_hex(pal.swB)}' stroke-width='${_n(1.2 * u)}' stroke-linejoin='miter'/>");
         continue;
       }
-      final outer = roundPoly(oh, b.w * 1.5);
+      final outer = oh;
       final base = Color(b.color ?? pal.swF.toARGB32());
       final mort = _hex(Color.lerp(base, const Color(0xFFFFFFFF), .5)!);
       final id = 'bk${bi++}';
@@ -107,13 +108,13 @@ String exportSvg(Project pr, Pal pal) {
       if (sp != null) text(r.name, sp.pos, sz, pal.roadLine, rotDeg: readableAngle(sp.dir) * r2d, bold: true);
     }
   } else {
-    sidewalks();
     for (final r in roads) {
       sb.writeln(roadEl(r, r.w + 2.4 * u, pal.stB));
     }
     for (final r in roads) {
       sb.writeln(roadEl(r, r.w, Color(r.color ?? pal.stF.toARGB32())));
     }
+    sidewalks(); // فوق الشوارع كي تظهر الأرصفة بين البلوكات
     for (final r in roads) {
       final sz = lblSize(r);
       final sp = spotOf(r, sz, false);

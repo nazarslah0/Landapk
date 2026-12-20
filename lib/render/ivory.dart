@@ -344,3 +344,124 @@ void ivoryDecor(Gx g, Project pr, Pal pal, double W, double H) {
   }
   if (bar) _scaleBar(g, pr, pal, px + pw / 2, m.min(cur + 2, py + ph - 9), pw - 14);
 }
+
+// ───────────────────────── تقوّس الشوارع مع زوايا القطع ─────────────────────────
+
+/// زاوية مقوّسة في بلوك (قوس مكتشف من رؤوس غلافه): المركز ونصف القطر وعرض الرصيف.
+class CornerArc {
+  final P c;
+  final double r;
+  final double sw;
+  const CornerArc(this.c, this.r, this.sw);
+}
+
+P? _circumCenter(P a, P b, P c) {
+  final d = 2 * (a.x * (b.y - c.y) + b.x * (c.y - a.y) + c.x * (a.y - b.y));
+  if (d.abs() < 1e-9) return null;
+  final a2 = a.x * a.x + a.y * a.y, b2 = b.x * b.x + b.y * b.y, c2 = c.x * c.x + c.y * c.y;
+  return P((a2 * (b.y - c.y) + b2 * (c.y - a.y) + c2 * (a.y - b.y)) / d, (a2 * (c.x - b.x) + b2 * (a.x - c.x) + c2 * (b.x - a.x)) / d);
+}
+
+/// يكتشف أقواس زوايا القطع في كل بلوك: سلسلة ≥3 رؤوس متتالية، كل انعطاف فيها صغير (≤50°) ومجموعها ≥40°.
+/// الزاوية القائمة العادية (رأس واحد) لا تُعد قوساً فتبقى الشوارع عندها 90°.
+List<CornerArc> blockArcs(Project pr) {
+  final out = <CornerArc>[];
+  for (final b in pr.blocks) {
+    final h = pr.blockHull(b);
+    final n = h.length;
+    if (n < 5) continue;
+    final turn = List<double>.filled(n, 0);
+    for (int i = 0; i < n; i++) {
+      final a = h[(i + n - 1) % n], c = h[i], d = h[(i + 1) % n];
+      final u = c - a, v = d - c;
+      turn[i] = m.atan2(u.cross(v), u.dot(v)).abs() * r2d;
+    }
+    final soft = [for (int i = 0; i < n; i++) turn[i] <= 50 && turn[i] > .5];
+    if (soft.every((e) => e)) continue;
+    int start = 0;
+    while (soft[start]) {
+      start++;
+    }
+    int i = 1;
+    while (i <= n) {
+      final idx = (start + i) % n;
+      if (!soft[idx]) {
+        i++;
+        continue;
+      }
+      final run = <int>[];
+      while (i <= n && soft[(start + i) % n]) {
+        run.add((start + i) % n);
+        i++;
+      }
+      if (run.length < 3) continue;
+      final tot = run.fold(0.0, (s, k) => s + turn[k]);
+      if (tot < 40) continue;
+      final c = _circumCenter(h[run.first], h[run[run.length ~/ 2]], h[run.last]);
+      if (c == null) continue;
+      final r = c.distTo(h[run[run.length ~/ 2]]);
+      if (r < .3) continue;
+      out.add(CornerArc(c, r, b.w));
+    }
+  }
+  return out;
+}
+
+/// يقوّس رؤوس خط مسار بنصف قطر rOf(i) (0 = بلا تقويس).
+List<P> roundVertices(List<P> pts, bool closed, double Function(int) rOf, {int steps = 8}) {
+  final n = pts.length;
+  final out = <P>[];
+  for (int i = 0; i < n; i++) {
+    final end = !closed && (i == 0 || i == n - 1);
+    final r = end ? 0.0 : rOf(i);
+    if (r <= 0) {
+      out.add(pts[i]);
+      continue;
+    }
+    final v = pts[i], a = pts[(i + n - 1) % n], b = pts[(i + 1) % n];
+    final d1 = v.distTo(a), d2 = v.distTo(b);
+    if (d1 < 1e-9 || d2 < 1e-9) {
+      out.add(v);
+      continue;
+    }
+    final u1 = P((a.x - v.x) / d1, (a.y - v.y) / d1), u2 = P((b.x - v.x) / d2, (b.y - v.y) / d2);
+    final phi = m.acos(u1.dot(u2).clamp(-1.0, 1.0));
+    if (phi < .2 || phi > m.pi - .05) {
+      out.add(v);
+      continue;
+    }
+    final t = m.min(r / m.tan(phi / 2), m.min(d1, d2) * .5);
+    final pa = P(v.x + u1.x * t, v.y + u1.y * t), pb = P(v.x + u2.x * t, v.y + u2.y * t);
+    for (int s = 0; s <= steps; s++) {
+      final q = s / steps, w = 1 - q;
+      out.add(P(w * w * pa.x + 2 * w * q * v.x + q * q * pb.x, w * w * pa.y + 2 * w * q * v.y + q * q * pb.y));
+    }
+  }
+  return out;
+}
+
+/// نسخة الشارع للرسم: تُقوَّس زواياه التي تحيط بزاوية قطعة مقوّسة (متحدة المركز مع الرصيف)، وغيرها يبقى 90°.
+Road roadForRender(Road r, List<CornerArc> arcs) {
+  if (arcs.isEmpty || r.pts.length < 3) return r;
+  final n = r.pts.length;
+  bool any = false;
+  double rOf(int i) {
+    final v = r.pts[i], a = r.pts[(i + n - 1) % n], b = r.pts[(i + 1) % n];
+    final u = a - v, w = b - v;
+    final cosA = u.dot(w) / (u.len * w.len + 1e-12);
+    if (cosA.abs() > .75) return 0; // ليست زاوية قريبة من القائمة (45°..135°)
+    for (final ar in arcs) {
+      final rf = ar.r + ar.sw + r.w / 2;
+      final want = rf * 1.4142;
+      if ((v.distTo(ar.c) - want).abs() <= want * .35) {
+        any = true;
+        return rf;
+      }
+    }
+    return 0;
+  }
+
+  final pts = roundVertices(r.pts, r.closed, rOf);
+  if (!any) return r;
+  return r.clone()..pts = pts;
+}

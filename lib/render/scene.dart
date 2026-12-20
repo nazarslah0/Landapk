@@ -163,21 +163,11 @@ void drawScene(Canvas c, Size size, Project pr, Vp v, SceneOpts so, ImgStore img
   }
 
   final mmW = pr.page.scale / 1000; // متر لكل 1مم على الورق
-  final roads = pr.objs.whereType<Road>().where(pr.live).toList();
+  final arcs = blockArcs(pr);
+  final roads = pr.objs.whereType<Road>().where(pr.live).map((r) => roadForRender(r, arcs)).toList();
   if (so.ivory) {
     _ivoryNet(c, pr, roads, v, so, vb, mmW);
   } else {
-  // الأرصفة
-  for (final b in pr.blocks) {
-    final h = pr.blockHull(b);
-    if (h.length < 3) continue;
-    final oh = offsetConvex(h, b.w);
-    if (!viewBoxHits(vb, boundsOf(oh))) continue;
-    final path = _poly(v, oh);
-    c.drawPath(path, fill..color = Color(b.color ?? pal.swF.toARGB32()));
-    c.drawPath(path, stroke..color = pal.swB..strokeWidth = 1.2 * ts..strokeJoin = StrokeJoin.miter);
-  }
-
   // الشوارع (ثلاث تمريرات: حدود، تعبئة، خط وسطي)
   for (final r in roads) {
     if (!viewBoxHits(vb, r.bounds)) continue;
@@ -204,6 +194,17 @@ void drawScene(Canvas c, Size size, Project pr, Vp v, SceneOpts so, ImgStore img
           ..strokeJoin = StrokeJoin.miter
           ..strokeMiterLimit = 4);
   }
+  // الأرصفة (فوق الشوارع كي تظهر بين البلوكات)
+  for (final b in pr.blocks) {
+    final h = pr.blockHull(b);
+    if (h.length < 3) continue;
+    final oh = offsetConvex(h, b.w);
+    if (!viewBoxHits(vb, boundsOf(oh))) continue;
+    final path = _poly(v, oh);
+    c.drawPath(path, fill..color = Color(b.color ?? pal.swF.toARGB32()));
+    c.drawPath(path, stroke..color = pal.swB..strokeWidth = 1.2 * ts..strokeJoin = StrokeJoin.miter);
+  }
+
   for (final r in roads) {
     if (!viewBoxHits(vb, r.bounds)) continue;
     if (r.dots && r.w * v.k > 14 * ts) {
@@ -236,7 +237,7 @@ void drawScene(Canvas c, Size size, Project pr, Vp v, SceneOpts so, ImgStore img
 
   // الأشجار: تلقائية على الأرصفة (النمط العاجي) + اليدوية
   if (so.ivory) {
-    for (final t in autoTrees(pr, maxR: 2.0 * mmW)) {
+    for (final t in _cachedTrees(pr, 2.0 * mmW)) {
       if (viewBoxHits(vb, Box(t.c.x - t.r, t.c.y - t.r, t.c.x + t.r, t.c.y + t.r))) drawTree(c, v.w2s(t.c), t.r * v.k);
     }
   }
@@ -514,10 +515,12 @@ void drawPaper(Canvas c, Project pr, Vp v, Pal pal, SceneOpts so) {
   final a = v.w2s(P(pg.ox, pg.oy)), b = v.w2s(P(pg.ox + pg.wM, pg.oy + pg.hM));
   final r = Rect.fromPoints(a, b);
   if (so.ivory) {
+    if (!so.forExport) c.drawRect(r.shift(const Offset(3, 4)), Paint()..color = const Color(0x22000000));
     c.drawRect(
         r,
         Paint()
           ..shader = ui.Gradient.linear(r.topLeft, r.bottomRight, [const Color(0xFFFFFBF0), pal.paper, const Color(0xFFF6EEDA)], [0, .5, 1]));
+    if (!so.forExport) c.drawRect(r, Paint()..style = PaintingStyle.stroke..color = pal.paperLine..strokeWidth = 1.0);
     return;
   }
   if (!so.forExport) {
@@ -699,7 +702,7 @@ void _ivoryNet(Canvas c, Project pr, List<Road> roads, Vp v, SceneOpts so, Box v
     if (h.length < 3) continue;
     final oh = offsetConvex(h, b.w);
     if (!viewBoxHits(vb, boundsOf(oh))) continue;
-    final outer = roundPoly(oh, b.w * 1.5);
+    final outer = oh;
     final ring = Path()
       ..fillType = PathFillType.evenOdd
       ..addPath(_poly(v, outer), Offset.zero)
@@ -806,4 +809,25 @@ class CanvasGx extends Gx {
 
   @override
   void tree(double cx, double cy, double r) => drawTree(c, _p(cx, cy), r * s);
+}
+
+
+int _treeSig = 0;
+List<TreeSpot> _treeCache = const [];
+
+/// الأشجار التلقائية مع تخزين مؤقت (تُعاد فقط عند تغيّر القطع/الأرصفة/الإعدادات).
+List<TreeSpot> _cachedTrees(Project pr, double maxR) {
+  var h = Object.hash(pr.autoTrees, pr.treeGap, maxR, pr.blocks.length);
+  for (final b in pr.blocks) {
+    h = Object.hash(h, b.w, Object.hashAll(b.ids));
+  }
+  for (final p in pr.plots) {
+    if (!pr.live(p)) continue;
+    h = Object.hash(h, Object.hashAll(p.pts.map((q) => Object.hash(q.x, q.y))));
+  }
+  if (h != _treeSig) {
+    _treeSig = h;
+    _treeCache = autoTrees(pr, maxR: maxR);
+  }
+  return _treeCache;
 }
