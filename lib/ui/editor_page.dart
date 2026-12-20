@@ -315,7 +315,6 @@ class _EditorPageState extends State<EditorPage> {
         height: 60,
         child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4), children: [
           act(Icons.add_box_outlined, 'قطعة', a.addPlotDlg),
-          act(Icons.format_color_fill, 'تعبئة', a.startFill),
           t('box', Icons.highlight_alt),
           t('poly', Icons.pentagon_outlined),
           t('road', Icons.edit_road),

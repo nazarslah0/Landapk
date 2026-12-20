@@ -53,8 +53,6 @@ void showMoreTools(BuildContext context, AppState a) {
   _sheet(
       context,
       (c) => ListView(shrinkWrap: true, children: [
-            _item(c, Icons.format_color_fill, 'تعبئة بلوك بنقرة', a.startFill, sub: 'انقر داخل منطقة محاطة بشوارع فتُملأ بالقطع'),
-            _item(c, Icons.grid_on, 'شوارع بين البلوكات (ملء كل فراغ)', a.buildGapRoads, sub: 'يبني شارعاً في كل فراغ بين البلوكات بعرض المسافة المتاحة ويضبط الأرصفة، دون تحريك البلوكات'),
             _item(c, Icons.grid_view, 'مولّد قطع (شبكة)', a.gridDlg),
             _item(c, Icons.pin_outlined, 'ترقيم القطع تلقائياً', a.renumber),
             _item(c, Icons.change_history, 'قطعة بثلاثة أضلاع (يُحسب الرابع)', a.threeSidesDlg, sub: 'أدخل ثلاثة أطوال مع الزاويتين، فتُبنى القطعة وتُحسب الواجهة المائلة'),

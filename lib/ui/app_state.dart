@@ -4,10 +4,8 @@ import 'dart:convert';
 import 'dart:math' as m;
 import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
-import '../core/blockfill.dart';
 import '../core/geom.dart';
 import '../core/legacy.dart';
-import '../core/gapstreets.dart';
 import '../core/model.dart';
 import '../core/project.dart';
 import '../core/sides.dart';
@@ -39,7 +37,6 @@ const kToolNames = {
   'calibrate': 'معايرة الصورة',
   'side': 'شارع على جهة',
   'corner': 'تعديل زاوية',
-  'fill': 'تعبئة بلوك',
   'split': 'تقسيم بالرسم',
 };
 
@@ -230,9 +227,6 @@ class AppState extends ChangeNotifier {
   Future<void> onTap(ui.Offset s) async {
     if (imgEdit != null) return;
     switch (tool) {
-      case 'fill':
-        _fillAt(vp.s2w(s));
-        break;
       case 'select':
       case 'box': {
         if (_hitScaleHandle(s)) break;
@@ -721,101 +715,7 @@ class AppState extends ChangeNotifier {
     edit(() => pr.rotate90(sel, ccw: ccw));
   }
 
-  // ---------------------------------------------------------------- تعبئة بلوك بنقرة
-  double fillW = 15, fillL = 20, fillMargin = 0, fillSidewalk = 3;
-  int fillRows = 2, fillCols = 5, fillCount = 0;
-  String fillAlong = 'w';
-
-  Future<void> startFill() async {
-    final v = await ask?.call('تعبئة بلوك بالقطع', [
-      Fld.num('w', 'العرض (م)', fillW),
-      Fld.num('l', 'الطول (م)', fillL),
-      Fld.num('r', 'عدد الصفوف (0 = تلقائي من الطول)', fillRows.toDouble()),
-      Fld.num('c', 'عدد الأعمدة (0 = تلقائي من العرض)', fillCols.toDouble()),
-      Fld.num('n', 'عدد القطع (0 = الكل: صفوف × أعمدة)', fillCount.toDouble()),
-      Fld.num('sw', 'عرض الرصيف (م) — يُترك فارغاً بين الشارع والقطع (0 = بلا رصيف)', fillSidewalk),
-      Fld.num('mg', 'تراجع إضافي عن حافة الشارع (م)', fillMargin),
-      const Fld.choice('al', 'اتجاه الأعمدة', 'w', {
-        'w': 'الأعمدة على امتداد البلوك الطويل',
-        'l': 'الأعمدة على امتداد البلوك القصير',
-      }),
-    ]);
-    if (v == null) return;
-    fillW = v['w'] as double;
-    fillL = v['l'] as double;
-    fillRows = (v['r'] as double).round().clamp(0, 200).toInt();
-    fillCols = (v['c'] as double).round().clamp(0, 200).toInt();
-    fillCount = (v['n'] as double).round().clamp(0, 5000).toInt();
-    fillSidewalk = (v['sw'] as double).clamp(0, 50).toDouble();
-    fillMargin = v['mg'] as double;
-    fillAlong = v['al'] as String;
-    draft = [];
-    tool = 'fill';
-    say('انقر داخل البلوك المحاط بشوارع');
-    notifyListeners();
-  }
-
-  void _fillAt(P at) {
-    final r = fillBlock(pr, at,
-        w: fillW, l: fillL, rows: fillRows, cols: fillCols, count: fillCount, margin: fillMargin, sidewalk: fillSidewalk, wAlongLong: fillAlong == 'w');
-    if (r.error != null) {
-      say(r.error!);
-      return;
-    }
-    if (r.plots.isEmpty) {
-      say('لم تُضف أي قطعة');
-      return;
-    }
-    final ids = <int>{};
-    edit(() {
-      for (final pts in r.plots) {
-        ids.add(pr.addPlot(pts.map((e) => P(rd(e.x), rd(e.y))).toList()).id);
-      }
-      if (fillSidewalk > 0) pr.addSidewalk(ids, fillSidewalk);
-      sel = ids;
-    });
-    say(fillSidewalk > 0
-        ? 'أُضيفت ${ids.length} قطعة مع رصيف ${fillSidewalk.toStringAsFixed(1)} م'
-        : 'أُضيفت ${ids.length} قطعة بالتساوي وملتصقة بحدود البلوك');
-  }
-
   // ---------------------------------------------------------------- الصورة الجوية
-
-  // ---------------------------------------------------------------- شوارع بين البلوكات (تملأ كل فراغ)
-  double gapSw = 3, gapMinRoad = 3, gapMinGap = 2.5, gapOuter = 0;
-
-  Future<void> buildGapRoads() async {
-    final ids = pr.objs.whereType<Plot>().map((e) => e.id).toList();
-    if (ids.length < 2) return say('لا توجد بلوكات كافية');
-    final v = await ask?.call('شوارع بين البلوكات', [
-      Fld.num('sw', 'عرض الرصيف المطلوب (م) — يصغر تلقائياً في الفراغات الضيقة', gapSw),
-      Fld.num('mr', 'أقل عرض للشارع (م)', gapMinRoad),
-      Fld.num('mg', 'أقل فراغ يُعتبر شارعاً (م)', gapMinGap),
-      Fld.num('out', 'شارع خارجي حول كل البلوكات (م) — 0 = بلا', gapOuter),
-    ]);
-    if (v == null) return;
-    gapSw = (v['sw'] as double).clamp(0, 30).toDouble();
-    gapMinRoad = (v['mr'] as double).clamp(.5, 60).toDouble();
-    gapMinGap = (v['mg'] as double).clamp(.5, 60).toDouble();
-    gapOuter = (v['out'] as double).clamp(0, 200).toDouble();
-    final cl = pr.clusters(ids);
-    final hulls = cl.map((c) => convexHull(pr.plotCorners(c.ids))).toList();
-    final r = buildGapStreets(hulls, sidewalk: gapSw, minRoad: gapMinRoad, minGap: gapMinGap, outer: gapOuter);
-    if (r.error != null) return say(r.error!);
-    final newIds = <int>{};
-    edit(() {
-      for (final g in r.roads) {
-        newIds.add(pr.addRoad([P(rd(g.a.x), rd(g.a.y)), P(rd(g.b.x), rd(g.b.y))], rd(g.w)).id);
-      }
-      for (int k = 0; k < cl.length; k++) {
-        if (r.sidewalk[k] > .05) pr.addSidewalk(cl[k].ids, rd(r.sidewalk[k]));
-      }
-      sel = newIds;
-    });
-    final tight = r.roads.where((g) => g.gap < gapSw * 2 + gapMinRoad).length;
-    say('أُضيف ${r.roads.length} شارع بين البلوكات${tight > 0 ? '، منها $tight في فراغ ضيق بُني بأقصى ما يتسع' : ''}. البلوكات لم تتحرك');
-  }
-
 
   // ---------------------------------------------------------------- إضافة قطعة بالأبعاد
   double lastPlotW = 15, lastPlotL = 20;
