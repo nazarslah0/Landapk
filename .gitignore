@@ -2,3 +2,6 @@
 build/
 .flutter-plugins*
 *.iml
+*.p12
+*.jks
+*.keystore
