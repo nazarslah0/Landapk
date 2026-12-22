@@ -1,5 +1,6 @@
 // نماذج الإدخال والحوارات المشتركة.
 import 'package:flutter/material.dart';
+import '../core/numbers.dart';
 
 enum FT { number, text, choice, check, color }
 
@@ -195,6 +196,7 @@ Future<Map<String, dynamic>?> askForm(BuildContext context, String title, List<F
       ctl[f.key] = TextEditingController(text: v is double ? _fmt(v) : '${v ?? ''}');
     }
   }
+  final errors = <String, String>{};
   return showDialog<Map<String, dynamic>>(
     context: context,
     builder: (c) => StatefulBuilder(builder: (c, set) {
@@ -207,7 +209,7 @@ Future<Map<String, dynamic>?> askForm(BuildContext context, String title, List<F
               TextField(
                 controller: ctl[f.key],
                 keyboardType: f.type == FT.number ? const TextInputType.numberWithOptions(decimal: true, signed: true) : TextInputType.text,
-                decoration: InputDecoration(labelText: f.label, hintText: f.hint, border: const OutlineInputBorder(), isDense: true),
+                decoration: InputDecoration(labelText: f.label, hintText: f.hint, errorText: errors[f.key], border: const OutlineInputBorder(), isDense: true),
               ),
             if (f.type == FT.check)
               SwitchListTile(contentPadding: EdgeInsets.zero, title: Text(f.label), value: vals[f.key] == true, onChanged: (v) => set(() => vals[f.key] = v)),
@@ -226,15 +228,22 @@ Future<Map<String, dynamic>?> askForm(BuildContext context, String title, List<F
           FilledButton(
             onPressed: () {
               final out = <String, dynamic>{};
+              errors.clear();
               for (final f in fields) {
                 if (f.type == FT.number) {
-                  final v = double.tryParse(ctl[f.key]!.text.trim().replaceAll(',', '.').replaceAll('٫', '.'));
+                  final t = ctl[f.key]!.text.trim();
+                  final v = t.isEmpty ? f.initial as double : parseNum(t);
+                  if (v == null) errors[f.key] = 'أدخل رقماً صحيحاً';
                   out[f.key] = v ?? (f.initial as double);
                 } else if (f.type == FT.text) {
                   out[f.key] = ctl[f.key]!.text;
                 } else {
                   out[f.key] = vals[f.key];
                 }
+              }
+              if (errors.isNotEmpty) {
+                set(() {});
+                return;
               }
               Navigator.pop(c, out);
             },

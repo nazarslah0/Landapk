@@ -1,12 +1,15 @@
 // حالة التطبيق: المشروع والعرض والأدوات والتحديد. وكل العمليات القابلة للتراجع.
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:math' as m;
 import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import '../core/geom.dart';
 import '../core/legacy.dart';
 import '../core/model.dart';
+import '../core/numbers.dart';
+import '../core/project_store.dart';
 import '../core/project.dart';
 import '../core/sides.dart';
 import '../core/splitdraw.dart';
@@ -72,17 +75,83 @@ class AppState extends ChangeNotifier {
   bool get ready => _ready;
 
   // ---------------------------------------------------------------- تهيئة
+  ProjectStore? store;
+  String curId = '';
+  bool _dirty = false;
+  bool _switching = false;
+
   Future<void> init() async {
-    final s = await IoService.readAuto();
-    if (s != null) {
-      try {
-        pr = importProject(s);
-        snapS.loadJson(pr.snapCfg);
-        pr.clearHistory();
-      } catch (_) {}
+    String? warn;
+    try {
+      final d = await IoService.docsDir();
+      final st = ProjectStore(Directory('${d.path}/projects'));
+      await st.load(legacy: File('${d.path}/autosave.lmap'));
+      store = st;
+      if (st.legacyFailed) warn = 'تعذرت قراءة الحفظ القديم (الملف باقٍ ولم يُحذف)';
+      final order = [if (st.current != null) st.current!, for (final e in st.items) e.id];
+      var opened = false;
+      for (final id in order) {
+        final p = await st.read(id);
+        if (p == null) {
+          warn = 'ملف أحد المشاريع تالف ولم يُفتح';
+          continue;
+        }
+        await _adopt(p, id);
+        opened = true;
+        break;
+      }
+      if (!opened) await _createProject();
+    } catch (_) {
+      saveState = 'fail';
+      warn = 'تعذر الوصول إلى مساحة الحفظ';
     }
-    await imgs.ensure(pr);
     _ready = true;
+    if (warn != null) say(warn);
+    notifyListeners();
+  }
+
+  /// اجعل [p] المشروع المفتوح وصفّر حالة التحرير.
+  Future<void> _adopt(Project p, String id) async {
+    pr = p;
+    curId = id;
+    snapS.loadJson(pr.snapCfg);
+    pr.clearHistory();
+    sel = {};
+    draft = [];
+    cursor = null;
+    snapMark = null;
+    boxSel = null;
+    imgEdit = null;
+    splitTarget = null;
+    tool = 'select';
+    saveState = 'ok';
+    await imgs.ensure(pr);
+    await store?.setCurrent(id);
+  }
+
+  Future<void> _createProject() async {
+    final st = store!;
+    final p = Project()..name = st.nextName();
+    p.snapCfg = snapS.toJson();
+    final id = st.newId();
+    await st.write(id, p.encode(), name: p.name, plots: 0);
+    await _adopt(p, id);
+  }
+
+  /// احفظ فوراً ما لم يُحفظ بعد (قبل تبديل المشروع وعند خروج التطبيق للخلفية).
+  Future<void> flush() async {
+    _saveT?.cancel();
+    final st = store;
+    if (!_dirty || st == null || curId.isEmpty) return;
+    _dirty = false;
+    final p = pr, id = curId;
+    try {
+      await st.write(id, p.encode(), name: p.name, plots: p.plots.length);
+      if (!_dirty) saveState = 'ok';
+    } catch (_) {
+      _dirty = true;
+      saveState = 'fail';
+    }
     notifyListeners();
   }
 
@@ -113,16 +182,9 @@ class AppState extends ChangeNotifier {
   void changed() {
     pr.snapCfg = snapS.toJson();
     saveState = 'wait';
+    _dirty = true;
     _saveT?.cancel();
-    _saveT = Timer(const Duration(milliseconds: 800), () async {
-      try {
-        await IoService.writeAuto(pr.encode());
-        saveState = 'ok';
-      } catch (_) {
-        saveState = 'fail';
-      }
-      notifyListeners();
-    });
+    _saveT = Timer(const Duration(milliseconds: 800), flush);
     // أزِل من التحديد ما لم يعد موجوداً
     sel = sel.where((id) => pr.byId(id) != null).toSet();
     notifyListeners();
@@ -751,7 +813,7 @@ class AppState extends ChangeNotifier {
     lastPlotW = w;
     lastPlotL = l;
     final noTxt = (v['no'] as String).trim();
-    final n0 = int.tryParse(noTxt);
+    final n0 = int.tryParse(toAsciiDigits(noTxt));
     final pos = v['pos'] as String;
     P o0;
     double sx = w, sy = 0;
@@ -934,16 +996,19 @@ class AppState extends ChangeNotifier {
     final ids = <int>{};
     edit(() {
       final fill = p.fill, border = p.border, cc = p.circleColor, fs = p.fs;
-      pr.delete([p.id]);
-      int k = int.tryParse((v['no'] as String).trim()) ?? int.parse(pr.nextNo());
-      for (final poly in res.plots) {
-        final q = pr.addPlot(poly.map((e) => P(rd(e.x), rd(e.y))).toList(), no: '${k++}')
-          ..fill = fill
-          ..border = border
-          ..circleColor = cc
-          ..fs = fs;
-        ids.add(q.id);
-      }
+      final noTxt = (v['no'] as String).trim();
+      final made = pr.splitPlot(p.id, () {
+        var k = int.tryParse(toAsciiDigits(noTxt)) ?? int.parse(pr.nextNo());
+        return [
+          for (final poly in res.plots)
+            pr.addPlot(poly.map((e) => P(rd(e.x), rd(e.y))).toList(), no: formatLike(k++, noTxt))
+              ..fill = fill
+              ..border = border
+              ..circleColor = cc
+              ..fs = fs
+        ];
+      });
+      ids.addAll(made.map((e) => e.id));
       sel = ids;
     });
     say(res.leftover > 0.01
@@ -1009,7 +1074,6 @@ class AppState extends ChangeNotifier {
     final ids = <int>{};
     edit(() {
       final fill = plot.fill, border = plot.border, cc = plot.circleColor, fs = plot.fs, plain = plot.plain, oldNo = plot.no;
-      pr.delete([plot.id]);
       Plot mk(List<P> poly, String no) => pr.addPlot(poly.map((e) => P(rd(e.x), rd(e.y))).toList(), no: no)
         ..fill = fill
         ..border = border
@@ -1017,13 +1081,19 @@ class AppState extends ChangeNotifier {
         ..fs = fs
         ..plain = plain;
       final noTxt = (v['no'] as String).trim();
-      final piece = mk(res.piece, noTxt.isEmpty ? pr.nextNo() : noTxt);
-      ids.add(piece.id);
-      bool first = true;
-      for (final r in res.rest) {
-        mk(r, first ? oldNo : pr.nextNo());
-        first = false;
-      }
+      pr.splitPlot(plot.id, () {
+        final piece = mk(res.piece, noTxt.isEmpty ? pr.nextNo() : noTxt);
+        ids.add(piece.id);
+        var first = true;
+        return [
+          piece,
+          for (final r in res.rest) mk(r, () {
+            final no = first ? oldNo : pr.nextNo();
+            first = false;
+            return no;
+          }())
+        ];
+      });
       sel = ids;
     });
     draft = [];
@@ -1441,39 +1511,105 @@ class AppState extends ChangeNotifier {
     final o = imgObj;
     if (o == null) return;
     edit(() {
-      pr.objs.remove(o);
-      pr.images.remove(o.key);
+      pr.objs.remove(o); // تبقى بيانات الصورة كي يعيدها «تراجع»
       imgEdit = null;
     });
   }
 
   // ---------------------------------------------------------------- مشروع / ملفات
-  Future<void> newProject() async {
-    pr = Project();
-    sel = {};
-    draft = [];
-    imgEdit = null;
-    changed();
-    fitPaper();
+  /// نفّذ تبديل مشروع واحداً في كل مرة، بعد حفظ الحالي.
+  Future<void> _switch(Future<void> Function(ProjectStore st) fn) async {
+    final st = store;
+    if (st == null) return say('تعذر الوصول إلى مساحة الحفظ');
+    if (_switching) return;
+    _switching = true;
+    try {
+      await flush();
+      if (_dirty) {
+        say('تعذر حفظ المشروع الحالي، لم يتم التبديل');
+      } else {
+        await fn(st);
+      }
+    } catch (_) {
+      say('تعذر تنفيذ العملية');
+    } finally {
+      _switching = false;
+      notifyListeners();
+    }
   }
 
+  Future<void> newProject() => _switch((st) async {
+        await _createProject();
+        fitPaper();
+        say('${pr.name} جاهز');
+      });
+
+  Future<void> openProject(String id) async {
+    if (id == curId) return;
+    await _switch((st) async {
+      final p = await st.read(id);
+      if (p == null) return say('ملف المشروع تالف');
+      await _adopt(p, id);
+      fitContent();
+    });
+  }
+
+  Future<void> deleteProject(String id) => _switch((st) async {
+        await st.delete(id);
+        if (id != curId) return;
+        for (final e in st.items) {
+          final p = await st.read(e.id);
+          if (p == null) continue;
+          await _adopt(p, e.id);
+          fitContent();
+          return;
+        }
+        await _createProject();
+        fitPaper();
+      });
+
+  Future<void> renameProject(String id) async {
+    final st = store;
+    final old = st?.info(id);
+    if (st == null || old == null) return;
+    final v = await ask?.call('اسم المشروع', [Fld.text('n', 'الاسم', old.name)]);
+    if (v == null) return;
+    final n = (v['n'] as String).trim();
+    if (n.isEmpty || n == old.name) return;
+    await _switch((st) async {
+      final name = st.uniqueName(n, except: id);
+      if (id == curId) {
+        pr.name = name;
+        changed();
+        await flush();
+      } else {
+        final p = await st.read(id);
+        if (p == null) return say('ملف المشروع تالف');
+        p.name = name;
+        await st.write(id, p.encode(), name: name, plots: p.plots.length);
+      }
+    });
+  }
+
+  /// فتح ملف خارجي يضيفه مشروعاً جديداً ولا يستبدل الحالي.
   Future<void> openFile() async {
     final f = await IoService.pick();
     if (f == null) return;
+    final Project p;
     try {
-      pr = importProject(utf8.decode(f.bytes));
-      snapS.loadJson(pr.snapCfg);
-      pr.clearHistory();
-      await imgs.ensure(pr);
-      sel = {};
-      draft = [];
-      imgEdit = null;
-      changed();
+      p = importProject(utf8.decode(f.bytes));
+    } catch (_) {
+      return say('ملف غير صالح');
+    }
+    await _switch((st) async {
+      if (p.name.trim().isEmpty || p.name == 'مخطط جديد') p.name = st.nextName();
+      p.name = st.uniqueName(p.name);
+      final id = st.newId();
+      await st.write(id, p.encode(), name: p.name, plots: p.plots.length);
+      await _adopt(p, id);
       fitPaper();
       say('تم فتح ${f.name}');
-    } catch (e) {
-      say('ملف غير صالح');
-    }
+    });
   }
 
   String get safeName {
@@ -1483,17 +1619,17 @@ class AppState extends ChangeNotifier {
 
   Future<void> saveProject() async {
     final p = await IoService.save('$safeName.lmap', utf8Bytes(pr.encode()));
-    if (p != null) say('تم الحفظ في الهاتف');
+    say(p == null ? 'أُلغي الحفظ' : 'تم الحفظ في الهاتف');
   }
 
   bool busy = false;
 
   Future<void> export(String kind) async {
     if (busy) return;
-    double dpi = kMaxDpi;
+    double dpi = 300;
     if (kind == 'pdf' || kind == 'png') {
       final v = await ask?.call(kind == 'pdf' ? 'جودة ملف PDF' : 'جودة الصورة', [
-        const Fld.choice('q', 'الدقة', 'max', {
+        const Fld.choice('q', 'الدقة', 'mid', {
           'max': 'أعلى جودة (600 dpi) — أبطأ وأكبر حجماً',
           'hi': 'عالية جداً (450 dpi)',
           'mid': 'عالية (300 dpi) — مناسبة للطباعة',
@@ -1501,7 +1637,7 @@ class AppState extends ChangeNotifier {
         }),
       ]);
       if (v == null) return;
-      dpi = const {'max': 600.0, 'hi': 450.0, 'mid': 300.0, 'low': 150.0}[v['q']] ?? kMaxDpi;
+      dpi = const {'max': 600.0, 'hi': 450.0, 'mid': 300.0, 'low': 150.0}[v['q']] ?? 300;
     }
     busy = true;
     say('جارٍ التجهيز…');

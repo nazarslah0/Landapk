@@ -1,4 +1,4 @@
-// الملفات: حفظ مباشر في الهاتف (نافذة اختيار مكان الحفظ)، فتح، حفظ تلقائي.
+// الملفات: حفظ مباشر في الهاتف (نافذة اختيار مكان الحفظ)، فتح.
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
@@ -15,11 +15,10 @@ class IoService {
   static Future<String?> save(String name, Uint8List bytes) async {
     try {
       final r = await FilePicker.platform.saveFile(dialogTitle: 'حفظ', fileName: name, bytes: bytes, type: FileType.any);
-      if (r != null) {
-        // على سطح المكتب (ويندوز/لينكس/ماك) يعيد المنتقي المسار فقط دون كتابة الملف
-        if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) await File(r).writeAsBytes(bytes);
-        return r;
-      }
+      if (r == null) return null; // ألغى المستخدم
+      // على سطح المكتب (ويندوز/لينكس/ماك) يعيد المنتقي المسار فقط دون كتابة الملف
+      if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) await File(r).writeAsBytes(bytes);
+      return r;
     } catch (_) {}
     // احتياط: مجلد التطبيق
     try {
@@ -42,19 +41,5 @@ class IoService {
     return PickedFile(f.name, b);
   }
 
-  static Future<File> _auto() async {
-    final d = await getApplicationDocumentsDirectory();
-    return File('${d.path}/autosave.lmap');
-  }
-
-  static Future<void> writeAuto(String s) async => (await _auto()).writeAsString(s, flush: true);
-
-  static Future<String?> readAuto() async {
-    try {
-      final f = await _auto();
-      return await f.exists() ? await f.readAsString() : null;
-    } catch (_) {
-      return null;
-    }
-  }
+  static Future<Directory> docsDir() => getApplicationDocumentsDirectory();
 }

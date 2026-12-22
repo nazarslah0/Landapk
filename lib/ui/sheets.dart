@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../core/geom.dart';
 import '../core/sides.dart';
 import '../core/model.dart';
+import '../core/numbers.dart';
 import '../core/project.dart';
 import '../render/palette.dart';
 import 'app_state.dart';
@@ -26,9 +27,8 @@ void showMainMenu(BuildContext context, AppState a) {
   _sheet(
       context,
       (c) => ListView(shrinkWrap: true, children: [
-            _item(c, Icons.note_add_outlined, 'مشروع جديد', () async {
-              if (await confirm(context, 'مشروع جديد', 'سيتم إغلاق المشروع الحالي. هل حفظته؟', ok: 'متابعة')) a.newProject();
-            }),
+            _item(c, Icons.folder_copy_outlined, 'مشاريعي', () => showProjects(context, a), sub: 'المفتوح: ${a.pr.name}'),
+            _item(c, Icons.note_add_outlined, 'مشروع جديد', a.newProject),
             _item(c, Icons.folder_open, 'فتح ملف .lmap', a.openFile),
             _item(c, Icons.save_alt, 'حفظ المشروع في الهاتف', a.saveProject),
             const Divider(),
@@ -46,6 +46,58 @@ void showMainMenu(BuildContext context, AppState a) {
               Navigator.pop(c);
             }),
           ]));
+}
+
+// ------------------------------------------------------------------ مشاريعي
+void showProjects(BuildContext context, AppState a) {
+  String date(int ms) {
+    final d = DateTime.fromMillisecondsSinceEpoch(ms);
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${d.year}/${two(d.month)}/${two(d.day)} ${two(d.hour)}:${two(d.minute)}';
+  }
+
+  a.flush();
+  _sheet(
+      context,
+      (c) => ListenableBuilder(
+            listenable: a,
+            builder: (c, _) => ListView(shrinkWrap: true, children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: Row(children: [
+                  Expanded(child: Text('مشاريعي', style: Theme.of(c).textTheme.titleMedium)),
+                  FilledButton.tonalIcon(
+                      onPressed: () {
+                        Navigator.pop(c);
+                        a.newProject();
+                      },
+                      icon: const Icon(Icons.add, size: 18),
+                      label: const Text('مشروع جديد')),
+                ]),
+              ),
+              for (final e in [...?a.store?.items])
+                ListTile(
+                  selected: e.id == a.curId,
+                  leading: Icon(e.id == a.curId ? Icons.check_circle : Icons.description_outlined),
+                  title: Text(e.name),
+                  subtitle: Text('${e.plots} قطعة • ${date(e.updated)}'),
+                  onTap: () {
+                    Navigator.pop(c);
+                    a.openProject(e.id);
+                  },
+                  trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                    IconButton(tooltip: 'تغيير الاسم', icon: const Icon(Icons.edit_outlined), onPressed: () => a.renameProject(e.id)),
+                    IconButton(
+                        tooltip: 'حذف',
+                        icon: const Icon(Icons.delete_outline),
+                        onPressed: () async {
+                          if (await confirm(c, 'حذف المشروع', 'سيُحذف «${e.name}» نهائياً ولا يمكن التراجع.', ok: 'حذف')) a.deleteProject(e.id);
+                        }),
+                  ]),
+                ),
+              const SizedBox(height: 12),
+            ]),
+          ));
 }
 
 // ------------------------------------------------------------------ أدوات إضافية
@@ -206,7 +258,7 @@ void _multiProps(BuildContext context, AppState a) {
                 a.edit(() {
                   for (final p in plots) {
                     if (a.pr.linkDims && p.pts.length == 4) {
-                      final wv = double.tryParse(w.replaceAll(',', '.')), lv = double.tryParse(l.replaceAll(',', '.'));
+                      final wv = parseNum(w), lv = parseNum(l);
                       final wn = (wv != null && wv > 0) ? wv : null, ln = (lv != null && lv > 0) ? lv : null;
                       final res = fitQuadSides(p.pts, [wn ?? p.edgeLen(0), ln ?? p.edgeLen(1), wn ?? p.edgeLen(2), ln ?? p.edgeLen(3)]);
                       if (res != null) {
@@ -369,7 +421,7 @@ void _plotProps(BuildContext context, AppState a, Plot p) {
                     onPressed: () {
                       if (a.pr.linkDims) {
                         double pv(int i, double d) {
-                          final x = double.tryParse(edges[i].text.trim().replaceAll('م', '').replaceAll(',', '.'));
+                          final x = parseNum(edges[i].text.replaceAll('م', ''));
                           return (x != null && x > 0) ? x : d;
                         }
 
@@ -503,10 +555,12 @@ void showPageSettings(BuildContext context, AppState a) {
               return ListView(shrinkWrap: true, padding: const EdgeInsets.fromLTRB(16, 0, 16, 24), children: [
                 Text('إعدادات المخطط', style: Theme.of(c).textTheme.titleMedium),
                 const SizedBox(height: 12),
-                TextFormField(
-                  initialValue: a.pr.name,
-                  decoration: const InputDecoration(labelText: 'اسم المخطط', border: OutlineInputBorder(), isDense: true),
-                  onChanged: (v) => a.setOpt(() => a.pr.name = v),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('اسم المخطط'),
+                  subtitle: Text(a.pr.name),
+                  trailing: const Icon(Icons.edit_outlined),
+                  onTap: () => a.renameProject(a.curId),
                 ),
                 const SizedBox(height: 12),
                 Row(children: [
@@ -655,6 +709,15 @@ void showStats(BuildContext context, AppState a) {
               const Divider(),
               Text('التوزيع حسب المساحة', style: Theme.of(c).textTheme.titleSmall),
               for (final e in st.groups.entries) ListTile(dense: true, title: Text('${e.key} م²'), trailing: Text('${e.value} قطعة')),
+              if (st.mismatch.isNotEmpty) ...[
+                const Divider(),
+                ListTile(
+                  dense: true,
+                  leading: Icon(Icons.warning_amber, color: Theme.of(c).colorScheme.error),
+                  title: const Text('مساحة مكتوبة تخالف الرسم — رقم القطعة'),
+                  subtitle: Text(st.mismatch.join('، ')),
+                ),
+              ],
               if (st.duplicates.isNotEmpty) ...[
                 const Divider(),
                 ListTile(
