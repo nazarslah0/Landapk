@@ -211,7 +211,7 @@ Uint8List utf8Bytes(String s) => Uint8List.fromList(s.runes.expand((r) {
 
 /// جدول القطع CSV (المساحة المعتمدة = الرقم المعروض).
 String plotsCsv(Project pr) {
-  final sb = StringBuffer('﻿رقم القطعة,المساحة (م²),المحيط (م)\n');
+  final sb = StringBuffer('﻿رقم القطعة,المساحة (م²),المحيط (م),المساحة من الرسم (م²)\n');
   double tot = 0;
   for (final p in pr.plots) {
     if (!pr.live(p)) continue;
@@ -221,8 +221,8 @@ String plotsCsv(Project pr) {
     for (int i = 0; i < p.pts.length; i++) {
       per += p.edgeLen(i);
     }
-    sb.writeln('${p.no},${a.toStringAsFixed(2)},${per.toStringAsFixed(2)}');
+    sb.writeln('${p.no},${a.toStringAsFixed(2)},${per.toStringAsFixed(2)},${p.area.toStringAsFixed(2)}');
   }
-  sb.writeln('المجموع,${tot.toStringAsFixed(2)},');
+  sb.writeln('المجموع,${tot.toStringAsFixed(2)},,');
   return sb.toString();
 }
