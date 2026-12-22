@@ -15,17 +15,24 @@ class LandApp extends StatefulWidget {
   State<LandApp> createState() => _LandAppState();
 }
 
-class _LandAppState extends State<LandApp> {
+class _LandAppState extends State<LandApp> with WidgetsBindingObserver {
   final app = AppState();
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     app.init();
     app.addListener(() => setState(() {}));
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed) app.flush();
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     app.dispose();
     super.dispose();
   }
