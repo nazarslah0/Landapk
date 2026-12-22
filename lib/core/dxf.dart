@@ -31,6 +31,9 @@ int _aci(int argb) {
 
 String _f(double v) => rd(v).toString();
 
+/// العربية في DXF القديم تُكتب بصيغة \U+XXXX التي يفهمها AutoCAD.
+String dxfText(String s) => s.runes.map((r) => r < 128 ? String.fromCharCode(r) : '\\U+${r.toRadixString(16).toUpperCase().padLeft(4, '0')}').join();
+
 String projectToDxf(Project pr) {
   final sb = StringBuffer();
   void g(int c, Object v) => sb
@@ -91,7 +94,7 @@ String projectToDxf(Project pr) {
     g(20, _f(-p.y));
     g(30, 0);
     g(40, _f(h));
-    g(1, s);
+    g(1, dxfText(s));
     g(50, _f(mod360(-rotDeg)));
     g(72, 1);
     g(11, _f(p.x));

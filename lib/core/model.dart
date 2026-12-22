@@ -1,6 +1,7 @@
 // النموذج: الكائنات والتحويلات. كل الكائنات قابلة للنسخ العميق والتسلسل JSON.
 import 'dart:math' as m;
 import 'geom.dart';
+import 'numbers.dart';
 
 /// تحويل تآلفي: x' = a*x + c*y + tx ، y' = b*x + d*y + ty
 class Xf {
@@ -198,7 +199,7 @@ class Plot extends Obj {
   double get shownArea {
     final s = lab['a'];
     if (s != null) {
-      final v = double.tryParse(s.replaceAll(RegExp(r'[^0-9.\-]'), ''));
+      final v = double.tryParse(toAsciiDigits(s).replaceAll('٫', '.').replaceAll(RegExp(r'[^0-9.\-]'), ''));
       if (v != null) return v;
     }
     return area;

@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math' as m;
 import 'geom.dart';
 import 'model.dart';
+import 'numbers.dart';
 
 const Map<String, List<double>> kSizes = {
   'A4': [210, 297],
@@ -144,7 +145,7 @@ class Project {
   String nextNo() {
     int mx = 0;
     for (final p in plots) {
-      final v = int.tryParse(p.no);
+      final v = int.tryParse(toAsciiDigits(p.no));
       if (v != null && v > mx) mx = v;
     }
     return '${mx + 1}';
@@ -233,7 +234,9 @@ class Project {
   void _restore(String s) {
     final keep = Map<String, String>.from(images);
     final j = jsonDecode(s) as Map<String, dynamic>;
+    final keepName = name; // اسم المشروع ليس جزءاً من التراجع
     loadJson(j);
+    name = keepName;
     images = keep;
   }
 
@@ -385,7 +388,7 @@ class Project {
     for (final o in _editable(ids)) {
       if (o is ImageObj) continue;
       final q = o.clone()..id = newId();
-      if (q is Plot && RegExp(r'^\d+$').hasMatch(q.no)) q.no = nextNo();
+      if (q is Plot && RegExp(r'^\d+$').hasMatch(toAsciiDigits(q.no))) q.no = formatLike(int.parse(nextNo()), q.no);
       q.apply(Xf.move(dx, dy));
       objs.add(q);
       map[o.id] = q.id;
@@ -407,6 +410,21 @@ class Project {
       b.ids.removeWhere(s.contains);
     }
     blocks.removeWhere((b) => b.ids.isEmpty);
+  }
+
+  /// استبدال قطعة بقطع جديدة (تقسيم) مع بقائها في رصيف البلوك نفسه.
+  List<Plot> splitPlot(int id, List<Plot> Function() make) {
+    Block? block;
+    for (final b in blocks) {
+      if (b.ids.contains(id)) block = b;
+    }
+    delete([id]);
+    final out = make();
+    if (block != null) {
+      block.ids.addAll(out.map((e) => e.id));
+      if (!blocks.contains(block)) blocks.add(block);
+    }
+    return out;
   }
 
   // ------------------------------------------------------------ إنشاء

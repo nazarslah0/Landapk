@@ -58,15 +58,45 @@ List<P> resizeSideEnd(List<P> v, int i, double len) {
   return o;
 }
 
-/// لأي عدد أضلاع: رباعي → حل كامل للأطوال الأربعة، غيره → تحريك نهاية كل ضلع معدّل.
+/// لأي عدد أضلاع: رباعي → حل مباشر، غيره → ضبط تكراري حتى تتحقق **كل** الأطوال معاً.
+/// يبقى الرأس الأول واتجاه الضلع الأول. يعيد null إن لم يمكن تحقيق الأطوال (لا نتيجة تقريبية).
 List<P>? resizeSides(List<P> v, List<double> l) {
-  if (v.length == 4) return fitQuadSides(v, l);
-  var o = List<P>.of(v);
-  for (int i = 0; i < v.length; i++) {
-    final cur = o[i].distTo(o[(i + 1) % v.length]);
-    if ((l[i] - cur).abs() > 0.005) o = resizeSideEnd(o, i, l[i]);
+  final n = v.length;
+  if (n < 3 || l.length != n || l.any((e) => !(e > 0))) return null;
+  if (n == 4) return fitQuadSides(v, l);
+  final total = l.fold<double>(0, (a, b) => a + b);
+  if (l.any((e) => e >= total - e)) return null; // ضلع أطول من مجموع الباقي
+  final u = (v[1] - v[0]).unit;
+  final o = List<P>.of(v);
+  o[1] = P(v[0].x + u.x * l[0], v[0].y + u.y * l[0]);
+  for (int it = 0; it < 20000; it++) {
+    var worst = 0.0;
+    for (int i = 1; i < n; i++) {
+      final j = (i + 1) % n;
+      final a = o[i], b = o[j];
+      final d = a.distTo(b);
+      if (d < 1e-9) return null;
+      final e = d - l[i];
+      worst = m.max(worst, e.abs());
+      final dx = (b.x - a.x) / d * e, dy = (b.y - a.y) / d * e;
+      // الرأسان 0 و1 ثابتان
+      final wa = i == 1 ? 0.0 : (j == 0 ? 1.0 : .5);
+      final wb = 1.0 - wa;
+      if (wa > 0) o[i] = P(a.x + dx * wa, a.y + dy * wa);
+      if (wb > 0 && j != 0) o[j] = P(b.x - dx * wb, b.y - dy * wb);
+    }
+    if (worst < 1e-5) {
+      if (signedArea(o) * signedArea(v) <= 0) return null;
+      for (int i = 0; i < n; i++) {
+        for (int k = i + 2; k < n; k++) {
+          if (i == 0 && k == n - 1) continue;
+          if (_segX(o[i], o[i + 1], o[k], o[(k + 1) % n])) return null;
+        }
+      }
+      return o;
+    }
   }
-  return o;
+  return null;
 }
 
 /// قطعة بثلاثة أضلاع معلومة: l1 الأيسر، l2 العلوي، l3 الأيمن، والزاويتان الداخليتان عند طرفي الضلع العلوي.

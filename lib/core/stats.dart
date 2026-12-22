@@ -1,4 +1,5 @@
 // إحصائيات المخطط: عدد القطع والمساحات وتجميعها حسب المساحة.
+import 'numbers.dart';
 import 'project.dart';
 
 class PlotStats {
@@ -7,19 +8,23 @@ class PlotStats {
   /// المساحة (مقرّبة لمتر مربع) -> عدد القطع.
   final Map<int, int> groups;
   final List<String> duplicates; // أرقام مكررة
-  PlotStats(this.count, this.total, this.minA, this.maxA, this.avg, this.groups, this.duplicates);
+  final List<String> mismatch; // قطع مساحتها المكتوبة تخالف الرسم
+  PlotStats(this.count, this.total, this.minA, this.maxA, this.avg, this.groups, this.duplicates, [this.mismatch = const []]);
 }
 
 PlotStats plotStats(Project pr) {
   final areas = <double>[];
   final groups = <int, int>{};
   final seen = <String>{}, dup = <String>{};
+  final mismatch = <String>[];
   for (final p in pr.plots) {
     if (!pr.live(p)) continue;
     final a = p.shownArea;
     areas.add(a);
     groups[a.round()] = (groups[a.round()] ?? 0) + 1;
-    if (p.no.isNotEmpty && !seen.add(p.no)) dup.add(p.no);
+    if (p.no.isNotEmpty && !seen.add(toAsciiDigits(p.no))) dup.add(p.no);
+    // 8 مساحة مكتوبة يدوياً تخالف الرسم
+    if ((a - p.area).abs() > .5) mismatch.add(p.no.isEmpty ? '—' : p.no);
   }
   if (areas.isEmpty) return PlotStats(0, 0, 0, 0, 0, {}, []);
   double t = 0, mn = areas.first, mx = areas.first;
@@ -29,5 +34,5 @@ PlotStats plotStats(Project pr) {
     if (a > mx) mx = a;
   }
   final keys = groups.keys.toList()..sort((a, b) => groups[b]!.compareTo(groups[a]!));
-  return PlotStats(areas.length, t, mn, mx, t / areas.length, {for (final k in keys) k: groups[k]!}, dup.toList()..sort());
+  return PlotStats(areas.length, t, mn, mx, t / areas.length, {for (final k in keys) k: groups[k]!}, dup.toList()..sort(), mismatch);
 }
