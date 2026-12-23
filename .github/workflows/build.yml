@@ -47,6 +47,24 @@ jobs:
           }
           EOF
       - run: flutter build apk --release
+      # توقيع ثابت: بدونه لا يثبت التحديث فوق النسخة السابقة
+      - name: Sign APK
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$KS_B64" ] || [ -z "$KS_PASS" ]; then
+            echo "::error::أضف ANDROID_KEYSTORE_BASE64 و ANDROID_KEYSTORE_PASSWORD في Settings > Secrets and variables > Actions"
+            exit 1
+          fi
+          KS="$RUNNER_TEMP/release.p12"
+          echo "$KS_B64" | base64 -d > "$KS"
+          SIGNER="$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n1)"
+          APK=build/app/outputs/flutter-apk/app-release.apk
+          "$SIGNER" sign --ks "$KS" --ks-type PKCS12 --ks-key-alias landapk --ks-pass env:KS_PASS --key-pass env:KS_PASS "$APK"
+          "$SIGNER" verify --print-certs "$APK"
+          rm -f "$KS"
       - uses: actions/upload-artifact@v4
         with: { name: land-native-apk, path: build/app/outputs/flutter-apk/app-release.apk }
 
@@ -65,7 +83,7 @@ jobs:
           rm -f test/widget_test.dart
       - run: flutter pub get
       - run: flutter build windows --release
-      - name: Package
+      - name: Add runtime libraries
         shell: pwsh
         run: |
           $out = "build/windows/x64/runner/Release"
@@ -73,7 +91,16 @@ jobs:
           foreach ($d in "msvcp140.dll","vcruntime140.dll","vcruntime140_1.dll") {
             Copy-Item "$env:SystemRoot/System32/$d" $out
           }
-          Compress-Archive -Path "$out/*" -DestinationPath land-windows.zip
+      - name: Sign app
+        shell: pwsh
+        env:
+          PFX_B64: ${{ secrets.WINDOWS_PFX_BASE64 }}
+          PFX_PASS: ${{ secrets.WINDOWS_PFX_PASSWORD }}
+        run: |
+          if (-not $env:PFX_B64 -or -not $env:PFX_PASS) { throw "أضف WINDOWS_PFX_BASE64 و WINDOWS_PFX_PASSWORD في Settings > Secrets and variables > Actions" }
+          $cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new([Convert]::FromBase64String($env:PFX_B64), $env:PFX_PASS)
+          $r = Set-AuthenticodeSignature -FilePath "build/windows/x64/runner/Release/land_native.exe" -Certificate $cert -HashAlgorithm SHA256 -TimestampServer "http://timestamp.digicert.com"
+          if (-not $r.SignerCertificate) { throw "Signing failed: $($r.StatusMessage)" }
       - name: Build installer
         shell: pwsh
         run: |
@@ -84,7 +111,15 @@ jobs:
           $ver = ((Select-String -Path pubspec.yaml -Pattern '^version:\s*([0-9.]+)').Matches[0].Groups[1].Value)
           & $iscc.FullName "/DAppVersion=$ver" installer/land.iss
           if ($LASTEXITCODE -ne 0) { throw "Installer build failed" }
+      - name: Sign installer
+        shell: pwsh
+        env:
+          PFX_B64: ${{ secrets.WINDOWS_PFX_BASE64 }}
+          PFX_PASS: ${{ secrets.WINDOWS_PFX_PASSWORD }}
+        run: |
+          if (-not $env:PFX_B64 -or -not $env:PFX_PASS) { throw "أضف WINDOWS_PFX_BASE64 و WINDOWS_PFX_PASSWORD في Settings > Secrets and variables > Actions" }
+          $cert = [System.Security.Cryptography.X509Certificates.X509Certificate2]::new([Convert]::FromBase64String($env:PFX_B64), $env:PFX_PASS)
+          $r = Set-AuthenticodeSignature -FilePath "Land-Setup.exe" -Certificate $cert -HashAlgorithm SHA256 -TimestampServer "http://timestamp.digicert.com"
+          if (-not $r.SignerCertificate) { throw "Signing failed: $($r.StatusMessage)" }
       - uses: actions/upload-artifact@v4
         with: { name: land-setup, path: Land-Setup.exe, if-no-files-found: error }
-      - uses: actions/upload-artifact@v4
-        with: { name: land-windows, path: land-windows.zip, if-no-files-found: error }
