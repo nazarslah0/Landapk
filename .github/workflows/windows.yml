@@ -30,5 +30,17 @@ jobs:
             Copy-Item "$env:SystemRoot/System32/$d" $out
           }
           Compress-Archive -Path "$out/*" -DestinationPath land-windows.zip
+      - name: Build installer
+        shell: pwsh
+        run: |
+          function Find-Iscc { Get-Item "${env:ProgramFiles(x86)}/Inno Setup */ISCC.exe", "$env:ProgramFiles/Inno Setup */ISCC.exe" -ErrorAction SilentlyContinue | Select-Object -Last 1 }
+          if (-not (Find-Iscc)) { choco install innosetup -y --no-progress }
+          $iscc = Find-Iscc
+          if (-not $iscc) { throw "Inno Setup not found" }
+          $ver = ((Select-String -Path pubspec.yaml -Pattern '^version:\s*([0-9.]+)').Matches[0].Groups[1].Value)
+          & $iscc.FullName "/DAppVersion=$ver" installer/land.iss
+          if ($LASTEXITCODE -ne 0) { throw "Installer build failed" }
+      - uses: actions/upload-artifact@v4
+        with: { name: land-setup, path: Land-Setup.exe, if-no-files-found: error }
       - uses: actions/upload-artifact@v4
         with: { name: land-windows, path: land-windows.zip, if-no-files-found: error }
